@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timezone
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from app.services.device_service import (
     DeviceNotFoundError,
     DeviceService,
 )
+from app.services.probe import simulate_device_probe
 
 
 @pytest.fixture
@@ -22,11 +24,13 @@ def service(repository: InMemoryDeviceRepository) -> DeviceService:
     return DeviceService(repository)
 
 
-def make_device(status: str = "online") -> DeviceResponse:
+def make_device(
+    status: str = "online", device_type: str = "router"
+) -> DeviceResponse:
     return DeviceResponse(
         device_id=uuid4(),
         name="edge-router",
-        device_type="router",
+        device_type=device_type,
         ip_address="192.0.2.10",
         status=status,
     )
@@ -58,6 +62,30 @@ def test_get_and_update_status_raise_for_missing_device(service: DeviceService) 
         service.get(missing_id)
     with pytest.raises(DeviceNotFoundError):
         service.update_status(missing_id, "offline")
+
+
+def test_empty_device_summary(service: DeviceService) -> None:
+    summary = service.get_device_summary()
+
+    assert summary.total_devices == 0
+    assert summary.online_count == 0
+    assert summary.offline_count == 0
+    assert summary.device_types == []
+
+
+def test_populated_device_summary_counts_and_sorts_unique_types(
+    service: DeviceService,
+) -> None:
+    service.register(make_device(device_type="switch"))
+    service.register(make_device(device_type="router"))
+    service.register(make_device(status="offline", device_type="router"))
+
+    summary = service.get_device_summary()
+
+    assert summary.total_devices == 3
+    assert summary.online_count == 2
+    assert summary.offline_count == 1
+    assert summary.device_types == ["router", "switch"]
 
 
 def test_initial_offline_registration_does_not_create_alert(
@@ -95,3 +123,13 @@ def test_repeated_offline_update_does_not_create_another_alert(
     service.update_status(device.device_id, "offline")
 
     assert len(repository.list_alerts()) == 1
+
+
+def test_simulate_device_probe_returns_deterministic_result() -> None:
+    result = asyncio.run(simulate_device_probe("sample-device"))
+
+    assert result == {
+        "device_id": "sample-device",
+        "reachable": True,
+        "simulated": True,
+    }

@@ -2,6 +2,8 @@
 
 A small modular FastAPI application with in-memory device storage.
 
+Device and alert data are held in memory only. Restarting the application clears all registered devices and alerts.
+
 Install dependencies and start the development server:
 
 ```bash

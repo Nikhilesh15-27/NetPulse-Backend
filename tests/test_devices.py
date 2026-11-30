@@ -54,6 +54,71 @@ def test_device_lifecycle(client: TestClient) -> None:
     assert len(client.get("/alerts").json()) == 1
 
 
+def test_device_summary_returns_counts_and_sorted_unique_types(client: TestClient) -> None:
+    empty_summary = client.get("/devices/summary")
+    assert empty_summary.status_code == 200
+    assert empty_summary.json() == {
+        "total_devices": 0,
+        "online_count": 0,
+        "offline_count": 0,
+        "device_types": [],
+    }
+
+    client.post(
+        "/devices",
+        json={"name": "switch-1", "device_type": "switch", "ip_address": "192.0.2.11"},
+    )
+    client.post(
+        "/devices",
+        json={"name": "router-1", "device_type": "router", "ip_address": "192.0.2.12"},
+    )
+    client.post(
+        "/devices",
+        json={
+            "name": "router-2",
+            "device_type": "router",
+            "ip_address": "192.0.2.13",
+            "status": "offline",
+        },
+    )
+
+    summary = client.get("/devices/summary")
+
+    assert summary.status_code == 200
+    assert summary.json() == {
+        "total_devices": 3,
+        "online_count": 2,
+        "offline_count": 1,
+        "device_types": ["router", "switch"],
+    }
+
+
+def test_probe_is_simulated_and_does_not_change_device_state(client: TestClient) -> None:
+    created = client.post(
+        "/devices",
+        json={"name": "router", "device_type": "router", "ip_address": "192.0.2.20"},
+    )
+    device_id = created.json()["device_id"]
+
+    probe = client.get(f"/devices/{device_id}/probe")
+
+    assert probe.status_code == 200
+    assert probe.json() == {
+        "device_id": device_id,
+        "reachable": True,
+        "simulated": True,
+    }
+    assert client.get(f"/devices/{device_id}").json()["status"] == "online"
+    assert client.get("/alerts").json() == []
+
+
+def test_probe_returns_not_found_for_missing_device(client: TestClient) -> None:
+    response = client.get("/devices/87654321-4321-8765-4321-876543218765/probe")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Device not found"}
+
+
 def test_health_endpoint(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
@@ -82,6 +147,28 @@ def test_device_rejects_non_ipv4_address(client: TestClient) -> None:
     )
 
     assert response.status_code == 422
+
+
+def test_domain_errors_use_application_exception_handlers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing_id = "87654321-4321-8765-4321-876543218765"
+    not_found = client.get(f"/devices/{missing_id}")
+    assert not_found.status_code == 404
+    assert not_found.json() == {"detail": "Device not found"}
+
+    duplicate_id = UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setattr("app.services.device_service.uuid4", lambda: duplicate_id)
+    payload = {
+        "name": "router",
+        "device_type": "router",
+        "ip_address": "192.0.2.10",
+    }
+    assert client.post("/devices", json=payload).status_code == 201
+
+    conflict = client.post("/devices", json=payload)
+    assert conflict.status_code == 409
+    assert conflict.json() == {"detail": "Device already exists"}
 
 
 def test_in_memory_repository_isolates_instances_and_returns_copies() -> None:
