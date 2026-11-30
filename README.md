@@ -1,17 +1,19 @@
 # NetPulse
 
-NetPulse is a modular FastAPI application for registering devices, tracking their online status, and listing offline alerts. It uses an in-memory repository that implements the `DeviceRepository` protocol.
+NetPulse is a modular FastAPI application for registering devices, tracking their online status, and listing offline alerts. It uses a SQLite repository that implements the `DeviceRepository` protocol.
 
 ## Run
 
 Install the requirements and start the development server from the project root:
 
 ```bash
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
 ```
 
 The API is served at `http://127.0.0.1:8000`. Interactive Swagger documentation is available at `/docs`, with the generated OpenAPI document at `/openapi.json`.
+
+Uvicorn is the ASGI server and FastAPI is the ASGI application. ASGI supports async endpoints such as the simulated probe, unlike the older synchronous WSGI interface. In this small lab, the async probe performs a synchronous SQLAlchemy lookup, which can block the event loop; production code should offload the lookup or use an async database driver.
 
 ## Endpoints
 
@@ -28,7 +30,7 @@ The API is served at `http://127.0.0.1:8000`. Interactive Swagger documentation 
 
 An offline alert is created only when an existing device changes from `online` to `offline`. Registering a device as offline or setting an already-offline device offline again does not create another alert.
 
-Device and alert data are held in memory only. Restarting the application clears all registered devices and alerts.
+Device and alert data are stored in `netpulse.db` and persist across application restarts. The database is created on startup.
 
 ## Development
 

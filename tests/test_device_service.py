@@ -1,11 +1,18 @@
 import asyncio
+from collections.abc import Iterator
 from datetime import timezone
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
+from app.db.database import Base
 from app.models import DeviceResponse
+from app.repositories.contracts import DeviceRepository
 from app.repositories.device_repository import InMemoryDeviceRepository
+from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
 from app.services.device_service import (
     DeviceAlreadyExistsError,
     DeviceNotFoundError,
@@ -14,13 +21,22 @@ from app.services.device_service import (
 from app.services.probe import simulate_device_probe
 
 
-@pytest.fixture
-def repository() -> InMemoryDeviceRepository:
-    return InMemoryDeviceRepository()
+@pytest.fixture(params=["memory", "sqlalchemy"])
+def repository(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> Iterator[DeviceRepository]:
+    if request.param == "memory":
+        yield InMemoryDeviceRepository()
+    else:
+        engine = create_engine(f"sqlite:///{tmp_path / 'service.db'}")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as session:
+            yield SQLAlchemyDeviceRepository(session)
+        engine.dispose()
 
 
 @pytest.fixture
-def service(repository: InMemoryDeviceRepository) -> DeviceService:
+def service(repository: DeviceRepository) -> DeviceService:
     return DeviceService(repository)
 
 
@@ -37,7 +53,7 @@ def make_device(
 
 
 def test_register_stores_device(
-    service: DeviceService, repository: InMemoryDeviceRepository
+    service: DeviceService, repository: DeviceRepository
 ) -> None:
     device = make_device()
 
@@ -89,7 +105,7 @@ def test_populated_device_summary_counts_and_sorts_unique_types(
 
 
 def test_initial_offline_registration_does_not_create_alert(
-    service: DeviceService, repository: InMemoryDeviceRepository
+    service: DeviceService, repository: DeviceRepository
 ) -> None:
     device = make_device(status="offline")
 
@@ -99,7 +115,7 @@ def test_initial_offline_registration_does_not_create_alert(
 
 
 def test_online_to_offline_transition_creates_one_alert(
-    service: DeviceService, repository: InMemoryDeviceRepository
+    service: DeviceService, repository: DeviceRepository
 ) -> None:
     device = make_device()
     service.register(device)
@@ -114,7 +130,7 @@ def test_online_to_offline_transition_creates_one_alert(
 
 
 def test_repeated_offline_update_does_not_create_another_alert(
-    service: DeviceService, repository: InMemoryDeviceRepository
+    service: DeviceService, repository: DeviceRepository
 ) -> None:
     device = make_device()
     service.register(device)

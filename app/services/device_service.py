@@ -1,5 +1,8 @@
 import builtins
+from typing import Annotated
 from uuid import UUID, uuid4
+
+from fastapi import Depends
 
 from app import events
 from app.models import (
@@ -10,7 +13,7 @@ from app.models import (
     DeviceSummaryResponse,
 )
 from app.repositories.contracts import DeviceRepository
-from app.repositories.device_repository import InMemoryDeviceRepository
+from app.repositories.dependencies import get_device_repository
 
 
 class DeviceAlreadyExistsError(Exception):
@@ -86,8 +89,7 @@ class DeviceService:
             raise DeviceNotFoundError(device_id)
 
 
-_device_service = DeviceService(InMemoryDeviceRepository())
-
-
-def get_device_service() -> DeviceService:
-    return _device_service
+def get_device_service(
+    repository: Annotated[DeviceRepository, Depends(get_device_repository)],
+) -> DeviceService:
+    return DeviceService(repository)
