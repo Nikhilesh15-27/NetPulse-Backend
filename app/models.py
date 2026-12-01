@@ -3,7 +3,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+from app.device_ids import format_device_id
 
 DeviceType = Literal["router", "switch", "server"]
 DeviceStatus = Literal["online", "offline"]
@@ -36,6 +38,10 @@ class DeviceResponse(BaseModel):
     ip_address: ipaddress.IPv4Address
     status: DeviceStatus = "online"
 
+    @field_serializer("device_id", when_used="json")
+    def serialize_device_id(self, device_id: UUID) -> str:
+        return format_device_id(device_id)
+
 
 class DeviceSummaryResponse(BaseModel):
     total_devices: int
@@ -60,6 +66,10 @@ class AlertResponse(BaseModel):
     device_id: UUID
     message: str
     timestamp: datetime
+
+    @field_serializer("device_id", when_used="json")
+    def serialize_device_id(self, device_id: UUID) -> str:
+        return format_device_id(device_id)
 
 
 class HealthResponse(BaseModel):

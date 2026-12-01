@@ -119,6 +119,11 @@ def test_probe_returns_not_found_for_missing_device(client: TestClient) -> None:
     assert response.json() == {"detail": "Device not found"}
 
 
+def test_device_id_validation_keeps_422_for_invalid_ids(client: TestClient) -> None:
+    assert client.get("/devices/not-a-device").status_code == 422
+    assert client.get("/devices/RTR-999").status_code == 404
+
+
 def test_health_endpoint(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
@@ -158,15 +163,18 @@ def test_domain_errors_use_application_exception_handlers(
     assert not_found.json() == {"detail": "Device not found"}
 
     duplicate_id = UUID("12345678-1234-5678-1234-567812345678")
-    monkeypatch.setattr("app.services.device_service.uuid4", lambda: duplicate_id)
     payload = {
         "name": "router",
         "device_type": "router",
         "ip_address": "192.0.2.10",
     }
-    assert client.post("/devices", json=payload).status_code == 201
-
-    conflict = client.post("/devices", json=payload)
+    with monkeypatch.context() as duplicate_patch:
+        duplicate_patch.setattr(
+            "app.services.device_service.next_device_id",
+            lambda _device_ids: duplicate_id,
+        )
+        assert client.post("/devices", json=payload).status_code == 201
+        conflict = client.post("/devices", json=payload)
     assert conflict.status_code == 409
     assert conflict.json() == {"detail": "Device already exists"}
 

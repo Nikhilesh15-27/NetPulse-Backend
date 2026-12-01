@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from app.device_ids import format_device_id
 from app.models import AlertResponse
 
 if TYPE_CHECKING:
@@ -39,7 +40,7 @@ class EventBus:
 def create_offline_alert(repository: DeviceRepository, device_id: UUID) -> None:
     alert = AlertResponse(
         device_id=device_id,
-        message=f"Device {device_id} went offline.",
+        message=f"Device {format_device_id(device_id)} went offline.",
         timestamp=datetime.now(timezone.utc),
     )
     repository.save_alert(alert)

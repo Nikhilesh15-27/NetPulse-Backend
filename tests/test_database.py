@@ -16,7 +16,9 @@ from sqlalchemy.orm import Session, sessionmaker
 import app.main as application_module
 from app.db import database
 from app.db.database import Base, SessionDependency
+from app.db.migrations import migrate_legacy_device_ids
 from app.db.models import AlertRow, DeviceRow
+from app.device_ids import parse_device_id
 from app.main import app
 from app.models import AlertResponse, DeviceResponse
 from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
@@ -84,8 +86,6 @@ def test_api_uses_transactional_sqlite_repository(monkeypatch, tmp_path) -> None
     )
     monkeypatch.setattr("app.main.engine", engine)
     monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
-    device_id = uuid4()
-    monkeypatch.setattr("app.services.device_service.uuid4", lambda: device_id)
     payload = {
         "name": "router",
         "device_type": "router",
@@ -95,13 +95,19 @@ def test_api_uses_transactional_sqlite_repository(monkeypatch, tmp_path) -> None
     with TestClient(app) as client:
         created = client.post("/devices", json=payload)
         assert created.status_code == 201
-        assert created.json()["device_id"] == str(device_id)
-        assert client.post("/devices", json=payload).status_code == 409
+        device_id = created.json()["device_id"]
+        assert device_id == "RTR-201"
+        with monkeypatch.context() as duplicate_patch:
+            duplicate_patch.setattr(
+                "app.services.device_service.next_device_id",
+                lambda _device_ids: parse_device_id(device_id),
+            )
+            assert client.post("/devices", json=payload).status_code == 409
         assert client.post("/devices", json={**payload, "ip_address": "invalid"}).status_code == 422
         assert client.get(f"/devices/{uuid4()}").status_code == 404
         assert client.get("/devices").json() == [created.json()]
         assert client.get(f"/devices/{device_id}/probe").json() == {
-            "device_id": str(device_id), "reachable": True, "simulated": True,
+            "device_id": device_id, "reachable": True, "simulated": True,
         }
         assert client.patch(
             f"/devices/{device_id}/status", json={"status": "offline"}
@@ -117,13 +123,15 @@ def test_api_uses_transactional_sqlite_repository(monkeypatch, tmp_path) -> None
         }
         alerts = client.get("/alerts").json()
         assert len(alerts) == 1
-        assert alerts[0]["device_id"] == str(device_id)
-        monkeypatch.setattr("app.services.device_service.uuid4", uuid4)
-        assert client.post("/devices", json={**payload, "status": "offline"}).status_code == 201
-        assert len(client.get("/alerts").json()) == 1
+        assert alerts[0]["device_id"] == device_id
+        assert alerts[0]["message"] == f"Device {device_id} went offline."
 
     with TestClient(app) as client:
         assert client.get(f"/devices/{device_id}").json()["status"] == "offline"
+        assert len(client.get("/alerts").json()) == 1
+        second = client.post("/devices", json={**payload, "status": "offline"})
+        assert second.status_code == 201
+        assert second.json()["device_id"] == "RTR-202"
         assert len(client.get("/alerts").json()) == 1
     engine.dispose()
 
@@ -150,7 +158,7 @@ def test_api_rolls_back_status_when_alert_saving_fails(monkeypatch, tmp_path) ->
         def fail_alert(repository, alert) -> None:
             original_save_alert(repository, alert)
             repository._session.flush()
-            staged_device = repository._session.get(DeviceRow, UUID(device_id))
+            staged_device = repository._session.get(DeviceRow, parse_device_id(device_id))
             staged_alerts = repository._session.scalars(select(AlertRow)).all()
             staged_changes.append((staged_device.status, len(staged_alerts)))
             raise RuntimeError("alert storage failed")
@@ -162,7 +170,7 @@ def test_api_rolls_back_status_when_alert_saving_fails(monkeypatch, tmp_path) ->
         assert staged_changes == [("offline", 1)]
 
     with session_factory() as session:
-        assert session.get(DeviceRow, UUID(device_id)).status == "online"
+        assert session.get(DeviceRow, parse_device_id(device_id)).status == "online"
         assert session.scalars(select(AlertRow)).all() == []
     engine.dispose()
 
@@ -177,6 +185,40 @@ def test_api_does_not_fall_back_when_database_is_unavailable(monkeypatch, tmp_pa
     monkeypatch.setattr(database, "SessionLocal", unavailable_session)
     with TestClient(app, raise_server_exceptions=False) as client:
         assert client.get("/devices").status_code == 500
+    engine.dispose()
+
+
+def test_startup_migrates_existing_device_and_alert_ids(tmp_path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    Base.metadata.create_all(bind=engine)
+    legacy_id = uuid4()
+    with Session(engine) as session:
+        session.add(
+            DeviceRow(
+                device_id=legacy_id,
+                name="router",
+                device_type="router",
+                ip_address="192.0.2.1",
+                status="offline",
+            )
+        )
+        session.add(
+            AlertRow(
+                device_id=legacy_id,
+                message=f"Device {legacy_id} went offline.",
+                timestamp=datetime.now(timezone.utc),
+            )
+        )
+        session.commit()
+
+    migrate_legacy_device_ids(engine)
+
+    with Session(engine) as session:
+        migrated_id = parse_device_id("RTR-201")
+        assert session.get(DeviceRow, migrated_id) is not None
+        alert = session.scalars(select(AlertRow)).one()
+        assert alert.device_id == migrated_id
+        assert alert.message == "Device RTR-201 went offline."
     engine.dispose()
 
 

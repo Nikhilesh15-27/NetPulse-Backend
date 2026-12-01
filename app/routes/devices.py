@@ -1,7 +1,11 @@
 from typing import Annotated
-from uuid import UUID
+from fastapi import APIRouter, Depends, Path, status
 
-from fastapi import APIRouter, Depends, status
+from app.device_ids import (
+    DEVICE_ID_PATH_PATTERN,
+    format_device_id,
+    parse_device_id,
+)
 
 from app.models import (
     DeviceCreate,
@@ -19,6 +23,7 @@ from app.services.probe import simulate_device_probe
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 ServiceDependency = Annotated[DeviceService, Depends(get_device_service)]
+DeviceIdPath = Annotated[str, Path(pattern=DEVICE_ID_PATH_PATTERN)]
 
 
 @router.post(
@@ -47,9 +52,12 @@ def get_device_summary(service: ServiceDependency) -> DeviceSummaryResponse:
 
 
 @router.get("/{device_id}/probe", response_model=ProbeResponse)
-async def probe_device(device_id: UUID, service: ServiceDependency) -> dict[str, str | bool]:
-    service.get_device(device_id)
-    return await simulate_device_probe(str(device_id))
+async def probe_device(
+    device_id: DeviceIdPath, service: ServiceDependency
+) -> dict[str, str | bool]:
+    parsed_id = parse_device_id(device_id)
+    service.get_device(parsed_id)
+    return await simulate_device_probe(format_device_id(parsed_id))
 
 
 @router.get(
@@ -62,8 +70,8 @@ async def probe_device(device_id: UUID, service: ServiceDependency) -> dict[str,
         }
     },
 )
-def get_device(device_id: UUID, service: ServiceDependency) -> DeviceResponse:
-    return service.get(device_id)
+def get_device(device_id: DeviceIdPath, service: ServiceDependency) -> DeviceResponse:
+    return service.get(parse_device_id(device_id))
 
 
 @router.patch(
@@ -77,6 +85,6 @@ def get_device(device_id: UUID, service: ServiceDependency) -> DeviceResponse:
     },
 )
 def update_device_status(
-    device_id: UUID, payload: StatusUpdate, service: ServiceDependency
+    device_id: DeviceIdPath, payload: StatusUpdate, service: ServiceDependency
 ) -> DeviceResponse:
-    return service.update_status(device_id, payload.status)
+    return service.update_status(parse_device_id(device_id), payload.status)

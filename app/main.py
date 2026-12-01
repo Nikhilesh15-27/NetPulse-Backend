@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 import app.db.models
 from app.db.database import Base, engine
+from app.db.migrations import migrate_legacy_device_ids
 from app.routes.alerts import router as alerts_router
 from app.routes.devices import router as devices_router
 from app.routes.health import router as health_router
@@ -14,6 +15,7 @@ from app.services.device_service import DeviceAlreadyExistsError, DeviceNotFound
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 	Base.metadata.create_all(bind=engine)
+	migrate_legacy_device_ids(engine)
 	yield
 
 

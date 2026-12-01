@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from fastapi import Depends
 
 from app import events
+from app.device_ids import next_device_id
 from app.models import (
     AlertResponse,
     DeviceCreate,
@@ -73,7 +74,9 @@ class DeviceService:
 
     def create_device(self, payload: DeviceCreate) -> DeviceResponse:
         device = DeviceResponse(
-            device_id=uuid4(),
+            device_id=next_device_id(
+                device.device_id for device in self._repository.list_devices()
+            ),
             name=payload.name,
             device_type=payload.device_type,
             ip_address=payload.ip_address,

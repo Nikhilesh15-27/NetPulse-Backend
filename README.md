@@ -30,7 +30,7 @@ Uvicorn is the ASGI server and FastAPI is the ASGI application. ASGI supports as
 
 An offline alert is created only when an existing device changes from `online` to `offline`. Registering a device as offline or setting an already-offline device offline again does not create another alert.
 
-Device and alert data are stored in `netpulse.db` and persist across application restarts. The database is created on startup.
+New device IDs are assigned sequentially starting at `RTR-201`. Existing UUID device IDs are migrated to this format on startup. Device and alert data are stored in `netpulse.db` and persist across application restarts. The database is created on startup.
 
 ## Development
 
