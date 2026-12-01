@@ -1,15 +1,21 @@
 import asyncio
+import io
+import json
+import logging
 from collections.abc import Iterator
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+import structlog
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from app import logging_config
 from app.db.database import Base
-from app.models import DeviceResponse
+from app.device_ids import format_device_id
+from app.models import DeviceCreate, DeviceResponse
 from app.repositories.contracts import DeviceRepository
 from app.repositories.device_repository import InMemoryDeviceRepository
 from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
@@ -149,3 +155,111 @@ def test_simulate_device_probe_returns_deterministic_result() -> None:
         "reachable": True,
         "simulated": True,
     }
+
+
+def test_registration_event_is_safe_and_missing_service_lookup_is_silent(
+    service: DeviceService,
+) -> None:
+    logging_config.configure_logging()
+    app_logger = logging.getLogger("app")
+    handler = next(
+        handler
+        for handler in app_logger.handlers
+        if getattr(handler, "_netpulse_json_handler", False)
+    )
+    captured_output = io.StringIO()
+    previous_stream = handler.setStream(captured_output)
+    device = service.create_device(
+        DeviceCreate(
+            name="edge-router",
+            device_type="router",
+            ip_address="192.0.2.10",
+        )
+    )
+
+    missing_id = uuid4()
+    try:
+        with pytest.raises(DeviceNotFoundError):
+            service.get(missing_id)
+    finally:
+        handler.setStream(previous_stream)
+
+    events = [json.loads(line) for line in captured_output.getvalue().splitlines()]
+    assert len(events) == 1
+    assert [
+        {key: value for key, value in event.items() if key != "timestamp"}
+        for event in events
+    ] == [
+        {
+            "event": "device_registered",
+            "level": "info",
+            "device_id": format_device_id(device.device_id),
+        },
+    ]
+    for event in events:
+        assert set(event) == {"event", "level", "timestamp", "device_id"}
+        datetime.fromisoformat(event["timestamp"])
+
+
+def test_logging_configuration_runs_once_without_replacing_handlers() -> None:
+    root_logger = logging.getLogger()
+    original_handlers = list(root_logger.handlers)
+    uvicorn_logger = logging.getLogger("uvicorn.error")
+    uvicorn_handlers = list(uvicorn_logger.handlers)
+
+    logging_config.configure_logging()
+    configured_handlers = list(logging.getLogger("app").handlers)
+    logging_config.configure_logging()
+
+    assert logging.getLogger().handlers == original_handlers
+    assert uvicorn_logger.handlers == uvicorn_handlers
+    assert logging.getLogger("app").handlers == configured_handlers
+    assert sum(
+        getattr(handler, "_netpulse_json_handler", False)
+        for handler in configured_handlers
+    ) == 1
+    assert logging.getLogger("app").level == logging.INFO
+    assert logging.getLogger("app").propagate is False
+
+
+def test_sensitive_log_fields_are_redacted_without_masking_safe_fields() -> None:
+    logging_config.configure_logging()
+    app_logger = logging.getLogger("app")
+    handler = next(
+        handler
+        for handler in app_logger.handlers
+        if getattr(handler, "_netpulse_json_handler", False)
+    )
+    captured_output = io.StringIO()
+    previous_stream = handler.setStream(captured_output)
+    try:
+        structlog.get_logger("app.redaction_demo").info(
+            "redaction_demo",
+            token="DEMO-DO-NOT-USE",
+            device_id="RTRTEST",
+            Password="FAKE-PASSWORD",
+            API_KEY="FAKE-API-KEY",
+            Authorization="FAKE-AUTHORIZATION",
+            SECRET="FAKE-SECRET",
+            nested={"token": "FAKE-NESTED-TOKEN"},
+        )
+    finally:
+        handler.setStream(previous_stream)
+
+    output = captured_output.getvalue()
+    event = json.loads(output)
+    assert event["token"] == "***"
+    assert event["Password"] == "***"
+    assert event["API_KEY"] == "***"
+    assert event["Authorization"] == "***"
+    assert event["SECRET"] == "***"
+    assert event["device_id"] == "RTRTEST"
+    assert event["nested"] == {"token": "FAKE-NESTED-TOKEN"}
+    for fake_value in (
+        "DEMO-DO-NOT-USE",
+        "FAKE-PASSWORD",
+        "FAKE-API-KEY",
+        "FAKE-AUTHORIZATION",
+        "FAKE-SECRET",
+    ):
+        assert fake_value not in output

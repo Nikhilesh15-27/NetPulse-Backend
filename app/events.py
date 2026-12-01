@@ -7,11 +7,15 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import structlog
+
 from app.device_ids import format_device_id
 from app.models import AlertResponse
 
 if TYPE_CHECKING:
     from app.repositories.contracts import DeviceRepository
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -44,3 +48,4 @@ def create_offline_alert(repository: DeviceRepository, device_id: UUID) -> None:
         timestamp=datetime.now(timezone.utc),
     )
     repository.save_alert(alert)
+    logger.info("offline_alert_created", device_id=format_device_id(device_id))

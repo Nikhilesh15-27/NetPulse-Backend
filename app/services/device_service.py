@@ -2,10 +2,11 @@ import builtins
 from typing import Annotated
 from uuid import UUID, uuid4
 
+import structlog
 from fastapi import Depends
 
 from app import events
-from app.device_ids import next_device_id
+from app.device_ids import format_device_id, next_device_id
 from app.models import (
     AlertResponse,
     DeviceCreate,
@@ -16,13 +17,19 @@ from app.models import (
 from app.repositories.contracts import DeviceRepository
 from app.repositories.dependencies import get_device_repository
 
+logger = structlog.get_logger(__name__)
+
 
 class DeviceAlreadyExistsError(Exception):
-    pass
+    def __init__(self, device_id: UUID) -> None:
+        self.device_id = device_id
+        super().__init__(f"Device {device_id} already exists")
 
 
 class DeviceNotFoundError(Exception):
-    pass
+    def __init__(self, device_id: UUID) -> None:
+        self.device_id = device_id
+        super().__init__(device_id)
 
 
 class DeviceService:
@@ -31,8 +38,11 @@ class DeviceService:
 
     def register(self, device: DeviceResponse) -> DeviceResponse:
         if self._repository.get_device(device.device_id) is not None:
-            raise DeviceAlreadyExistsError(f"Device {device.device_id} already exists")
+            raise DeviceAlreadyExistsError(device.device_id)
         self._repository.add_device(device)
+        logger.info(
+            "device_registered", device_id=format_device_id(device.device_id)
+        )
         return device.model_copy(deep=True)
 
     def list(self) -> list[DeviceResponse]:
@@ -70,6 +80,13 @@ class DeviceService:
             raise DeviceNotFoundError(device_id)
         if device.status == "online" and updated_device.status == "offline":
             events.create_offline_alert(self._repository, device_id)
+        if device.status != updated_device.status:
+            logger.info(
+                "device_status_changed",
+                device_id=format_device_id(device_id),
+                previous_status=device.status,
+                new_status=updated_device.status,
+            )
         return updated_device
 
     def create_device(self, payload: DeviceCreate) -> DeviceResponse:

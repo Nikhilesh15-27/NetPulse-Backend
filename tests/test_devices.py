@@ -1,27 +1,56 @@
-from datetime import timezone
+import asyncio
+import io
+import json
+import logging
+import re
+from collections.abc import Iterator
+from datetime import datetime, timezone
 from uuid import UUID
 
 import pytest
+import structlog
+from fastapi import Request
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.responses import Response
 
-from app.main import app
+from app.db.database import get_session
+from app.db.models import AlertRow
+from app.device_ids import parse_device_id
+from app.logging_config import configure_logging
+from app.main import app, request_id_middleware
 from app.models import AlertResponse, DeviceResponse
 from app.repositories.device_repository import InMemoryDeviceRepository
 from app.services.device_service import (
     DeviceAlreadyExistsError,
     DeviceNotFoundError,
     DeviceService,
-    get_device_service,
 )
 
 
 @pytest.fixture
-def client() -> TestClient:
-    service = DeviceService(InMemoryDeviceRepository())
-    app.dependency_overrides[get_device_service] = lambda: service
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
+def client(database_engine: Engine) -> Iterator[TestClient]:
+    test_session_factory = sessionmaker(bind=database_engine)
+
+    def override_get_session() -> Iterator[Session]:
+        session = test_session_factory()
+        try:
+            yield session
+            session.commit()
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_session] = override_get_session
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_device_lifecycle(client: TestClient) -> None:
@@ -52,6 +81,30 @@ def test_device_lifecycle(client: TestClient) -> None:
     )
     assert repeated_update.status_code == 200
     assert len(client.get("/alerts").json()) == 1
+
+
+def test_offline_transition_persists_exactly_one_alert(
+    client: TestClient, database_engine: Engine
+) -> None:
+    created = client.post(
+        "/devices",
+        json={"name": "router", "device_type": "router", "ip_address": "192.0.2.40"},
+    )
+    device_id = created.json()["device_id"]
+
+    assert client.patch(
+        f"/devices/{device_id}/status", json={"status": "offline"}
+    ).status_code == 200
+    assert client.patch(
+        f"/devices/{device_id}/status", json={"status": "offline"}
+    ).status_code == 200
+
+    with Session(database_engine) as session:
+        alerts = session.scalars(select(AlertRow)).all()
+
+    assert len(alerts) == 1
+    assert alerts[0].device_id == parse_device_id(device_id)
+    assert alerts[0].message == f"Device {device_id} went offline."
 
 
 def test_device_summary_returns_counts_and_sorted_unique_types(client: TestClient) -> None:
@@ -126,6 +179,261 @@ def test_device_id_validation_keeps_422_for_invalid_ids(client: TestClient) -> N
 
 def test_health_endpoint(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_request_id_is_validated_echoed_and_bound_to_logs(
+    client: TestClient,
+) -> None:
+    app_logger = logging.getLogger("app")
+    handler = next(
+        handler
+        for handler in app_logger.handlers
+        if getattr(handler, "_netpulse_json_handler", False)
+    )
+    captured_output = io.StringIO()
+    previous_stream = handler.setStream(captured_output)
+    try:
+        valid = client.get(
+            "/devices/RTR-999", headers={"X-Request-ID": "lab-trace_201"}
+        )
+        invalid = client.get(
+            "/devices/RTR-999", headers={"X-Request-ID": "invalid value"}
+        )
+        missing = client.get("/health?access_token=query-secret")
+    finally:
+        handler.setStream(previous_stream)
+
+    assert valid.status_code == invalid.status_code == 404
+    assert valid.headers["X-Request-ID"] == "lab-trace_201"
+    assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", invalid.headers["X-Request-ID"])
+    assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", missing.headers["X-Request-ID"])
+
+    events = [json.loads(line) for line in captured_output.getvalue().splitlines()]
+    warnings = [event for event in events if event["level"] == "warning"]
+    completed = [event for event in events if event["event"] == "request_completed"]
+    assert [event["request_id"] for event in warnings] == [
+        "lab-trace_201", invalid.headers["X-Request-ID"]
+    ]
+    assert [event["event"] for event in completed] == [
+        "request_completed",
+        "request_completed",
+        "request_completed",
+    ]
+    assert len(completed) == 3
+    assert completed[-1]["path"] == "/health"
+    assert [event["request_id"] for event in completed] == [
+        "lab-trace_201",
+        invalid.headers["X-Request-ID"],
+        missing.headers["X-Request-ID"],
+    ]
+    for event in events:
+        assert event["level"] in {"info", "warning"}
+        datetime.fromisoformat(event["timestamp"])
+    assert "query-secret" not in captured_output.getvalue()
+
+
+def test_request_id_middleware_clears_context_before_and_after_request() -> None:
+    async def exercise_middleware() -> None:
+        structlog.contextvars.bind_contextvars(stale="previous-request")
+        request = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/context-check",
+                "query_string": b"token=not-logged",
+                "headers": [(b"x-request-id", b"trace_202")],
+                "scheme": "http",
+                "server": ("test", 80),
+                "client": ("test", 123),
+                "root_path": "",
+            }
+        )
+
+        async def call_next(_request: Request) -> Response:
+            assert structlog.contextvars.get_contextvars() == {
+                "request_id": "trace_202"
+            }
+            return Response(status_code=204)
+
+        response = await request_id_middleware(request, call_next)
+
+        assert response.headers["X-Request-ID"] == "trace_202"
+        assert structlog.contextvars.get_contextvars() == {}
+
+    asyncio.run(exercise_middleware())
+
+
+def test_device_workflow_events_are_emitted_once_with_request_context(
+    client: TestClient,
+) -> None:
+    app_logger = logging.getLogger("app")
+    handler = next(
+        handler
+        for handler in app_logger.handlers
+        if getattr(handler, "_netpulse_json_handler", False)
+    )
+    captured_output = io.StringIO()
+    previous_stream = handler.setStream(captured_output)
+    payload = {
+        "name": "router",
+        "device_type": "router",
+        "ip_address": "192.0.2.30",
+    }
+    try:
+        created = client.post(
+            "/devices", json=payload, headers={"X-Request-ID": "register-201"}
+        )
+        device_id = created.json()["device_id"]
+        changed = client.patch(
+            f"/devices/{device_id}/status",
+            json={"status": "offline"},
+            headers={"X-Request-ID": "status-201"},
+        )
+        repeated = client.patch(
+            f"/devices/{device_id}/status",
+            json={"status": "offline"},
+            headers={"X-Request-ID": "repeat-201"},
+        )
+    finally:
+        handler.setStream(previous_stream)
+
+    assert created.status_code == 201
+    assert changed.status_code == repeated.status_code == 200
+    events = [json.loads(line) for line in captured_output.getvalue().splitlines()]
+    assert [event["event"] for event in events] == [
+        "device_registration_requested",
+        "device_registered",
+        "request_completed",
+        "offline_alert_created",
+        "device_status_changed",
+        "request_completed",
+        "request_completed",
+    ]
+    assert [event["request_id"] for event in events] == [
+        "register-201",
+        "register-201",
+        "register-201",
+        "status-201",
+        "status-201",
+        "status-201",
+        "repeat-201",
+    ]
+    assert events[1]["device_id"] == device_id
+    assert events[3]["device_id"] == device_id
+    assert events[4]["device_id"] == device_id
+    assert events[4]["previous_status"] == "online"
+    assert events[4]["new_status"] == "offline"
+    assert [event["path"] for event in events if event["event"] == "request_completed"] == [
+        "/devices",
+        "/devices/{device_id}/status",
+        "/devices/{device_id}/status",
+    ]
+    assert [event["status_code"] for event in events if event["event"] == "request_completed"] == [
+        201,
+        200,
+        200,
+    ]
+
+
+def test_domain_exception_handlers_emit_one_safe_warning_each(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_logger = logging.getLogger("app")
+    handler = next(
+        handler
+        for handler in app_logger.handlers
+        if getattr(handler, "_netpulse_json_handler", False)
+    )
+    captured_output = io.StringIO()
+    previous_stream = handler.setStream(captured_output)
+    payload = {
+        "name": "router",
+        "device_type": "router",
+        "ip_address": "192.0.2.31",
+    }
+    try:
+        missing = client.get(
+            "/devices/RTR-999", headers={"X-Request-ID": "missing-404"}
+        )
+        created = client.post("/devices", json=payload)
+        device_id = created.json()["device_id"]
+        with monkeypatch.context() as duplicate_patch:
+            duplicate_patch.setattr(
+                "app.services.device_service.next_device_id",
+                lambda _device_ids: parse_device_id(device_id),
+            )
+            duplicate = client.post(
+                "/devices", json=payload, headers={"X-Request-ID": "duplicate-409"}
+            )
+    finally:
+        handler.setStream(previous_stream)
+
+    assert missing.status_code == 404
+    assert duplicate.status_code == 409
+    events = [json.loads(line) for line in captured_output.getvalue().splitlines()]
+    warnings = [event for event in events if event["level"] == "warning"]
+    assert len(warnings) == 2
+    assert [(event["error_type"], event["device_id"]) for event in warnings] == [
+        ("DeviceNotFoundError", "RTR-999"),
+        ("DeviceAlreadyExistsError", device_id),
+    ]
+    assert all(event["event"] == "domain_error" for event in warnings)
+    assert not any(event["event"] == "device_not_found" for event in events)
+    assert len([event for event in events if event["event"] == "request_completed"]) == 3
+
+
+def test_unexpected_exception_logs_safe_stack_and_one_completion() -> None:
+    configure_logging()
+    app_logger = logging.getLogger("app")
+    handler = next(
+        handler
+        for handler in app_logger.handlers
+        if getattr(handler, "_netpulse_json_handler", False)
+    )
+    captured_output = io.StringIO()
+    previous_stream = handler.setStream(captured_output)
+    secret_exception = "postgresql://admin:secret@db.invalid/app"
+
+    async def exercise_failure() -> None:
+        request = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/failure",
+                "query_string": b"token=query-secret",
+                "headers": [(b"x-request-id", b"failure-500")],
+                "scheme": "http",
+                "server": ("test", 80),
+                "client": ("test", 123),
+                "root_path": "",
+            }
+        )
+
+        async def fail(_request: Request) -> Response:
+            raise RuntimeError(secret_exception)
+
+        with pytest.raises(RuntimeError, match="postgresql"):
+            await request_id_middleware(request, fail)
+
+    try:
+        asyncio.run(exercise_failure())
+    finally:
+        handler.setStream(previous_stream)
+
+    output = captured_output.getvalue()
+    events = [json.loads(line) for line in output.splitlines()]
+    assert [event["event"] for event in events] == [
+        "request_failed",
+        "request_completed",
+    ]
+    failure = events[0]
+    assert failure["error_type"] == "RuntimeError"
+    assert failure["stack_trace"]
+    assert failure["request_id"] == "failure-500"
+    assert secret_exception not in output
+    assert "query-secret" not in output
+    assert events[1]["path"] == "/failure"
+    assert events[1]["status_code"] == 500
 
 
 def test_openapi_documents_examples_errors_and_success_codes() -> None:

@@ -1,5 +1,6 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Path, status
+import structlog
 
 from app.device_ids import (
     DEVICE_ID_PATH_PATTERN,
@@ -24,6 +25,7 @@ from app.services.probe import simulate_device_probe
 router = APIRouter(prefix="/devices", tags=["devices"])
 ServiceDependency = Annotated[DeviceService, Depends(get_device_service)]
 DeviceIdPath = Annotated[str, Path(pattern=DEVICE_ID_PATH_PATTERN)]
+logger = structlog.get_logger(__name__)
 
 
 @router.post(
@@ -38,6 +40,7 @@ DeviceIdPath = Annotated[str, Path(pattern=DEVICE_ID_PATH_PATTERN)]
     },
 )
 def create_device(payload: DeviceCreate, service: ServiceDependency) -> DeviceResponse:
+    logger.info("device_registration_requested")
     return service.create_device(payload)
 
 
