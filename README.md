@@ -13,6 +13,16 @@ python -m uvicorn app.main:app --reload
 
 The API is served at `http://127.0.0.1:8000`. Interactive Swagger documentation is available at `/docs`, with the generated OpenAPI document at `/openapi.json`.
 
+To run the dashboard, leave the API running and start the frontend in another terminal:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite. Its development proxy forwards `/api/devices` to the FastAPI `/devices` endpoint. Run `npm run build` in `frontend` to type-check and build the dashboard.
+
 Uvicorn is the ASGI server and FastAPI is the ASGI application. ASGI supports async endpoints such as the simulated probe, unlike the older synchronous WSGI interface. In this small lab, the async probe performs a synchronous SQLAlchemy lookup, which can block the event loop; production code should offload the lookup or use an async database driver.
 
 ## Endpoints

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.responses import Response
 
 from app.db.database import get_session
-from app.db.models import AlertRow
+from app.db.models import AlertRow, DeviceRow
 from app.device_ids import parse_device_id
 from app.logging_config import configure_logging
 from app.main import app, request_id_middleware
@@ -28,6 +28,7 @@ from app.services.device_service import (
     DeviceNotFoundError,
     DeviceService,
 )
+from scripts.seed_devices import DEMO_DEVICES, seed_demo_devices
 
 
 @pytest.fixture
@@ -81,6 +82,119 @@ def test_device_lifecycle(client: TestClient) -> None:
     )
     assert repeated_update.status_code == 200
     assert len(client.get("/alerts").json()) == 1
+
+
+def test_device_list_filters_search_and_paginates(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payloads = [
+        {"name": "edge-router", "device_type": "router", "ip_address": "192.0.2.41"},
+        {"name": "edge-switch", "device_type": "switch", "ip_address": "192.0.2.42", "status": "offline"},
+        {"name": "core-router", "device_type": "router", "ip_address": "192.0.2.43", "status": "offline"},
+        {"name": "app-server", "device_type": "server", "ip_address": "192.0.2.44"},
+    ]
+    created = [client.post("/devices", json=payload).json() for payload in payloads]
+    expected_ids = [device["device_id"] for device in created]
+
+    all_devices = client.get(
+        "/devices", headers={"X-Request-ID": "device-list-all-01"}
+    )
+    assert all_devices.status_code == 200
+    assert [device["device_id"] for device in all_devices.json()] == expected_ids
+    assert all_devices.headers["X-Request-ID"] == "device-list-all-01"
+
+    filtered = client.get(
+        "/devices?status=offline&device_type=router&search=CORE"
+    )
+    assert [device["device_id"] for device in filtered.json()] == [expected_ids[2]]
+    assert [
+        device["device_id"]
+        for device in client.get("/devices?search=192.0.2.42").json()
+    ] == [expected_ids[1]]
+
+    page = client.get("/devices?limit=2&offset=1")
+    assert [device["device_id"] for device in page.json()] == expected_ids[1:3]
+
+    monkeypatch.setattr("app.services.device_service.DEFAULT_PAGE_SIZE", 2)
+    offset_only = client.get("/devices?offset=1")
+    assert [device["device_id"] for device in offset_only.json()] == expected_ids[1:3]
+
+
+def test_device_list_sorts_ids_before_pagination(
+    client: TestClient, database_engine: Engine
+) -> None:
+    device_ids = [
+        UUID("00000000-0000-0000-0000-000000000003"),
+        UUID("00000000-0000-0000-0000-000000000001"),
+        UUID("00000000-0000-0000-0000-000000000002"),
+    ]
+    with Session(database_engine) as session:
+        session.add_all(
+            DeviceRow(
+                device_id=device_id,
+                name=f"device-{index}",
+                device_type="router",
+                ip_address=f"192.0.2.{50 + index}",
+                status="online",
+            )
+            for index, device_id in enumerate(device_ids)
+        )
+        session.commit()
+
+    response = client.get("/devices?limit=1&offset=1")
+    assert response.status_code == 200
+    assert [device["device_id"] for device in response.json()] == [
+        str(sorted(device_ids)[1])
+    ]
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1"])
+def test_device_list_rejects_invalid_pagination_and_echoes_request_id(
+    client: TestClient, query: str
+) -> None:
+    request_id = "pagination-422"
+    response = client.get(
+        f"/devices?{query}", headers={"X-Request-ID": request_id}
+    )
+
+    assert response.status_code == 422
+    assert response.headers["X-Request-ID"] == request_id
+
+
+def test_seed_demo_devices_is_idempotent_and_preserves_existing_device(
+    client: TestClient, database_engine: Engine
+) -> None:
+    unrelated = client.post(
+        "/devices",
+        json={
+            "name": "unrelated-device",
+            "device_type": "router",
+            "ip_address": "192.0.2.90",
+            "status": "offline",
+        },
+    ).json()
+
+    with Session(database_engine) as session:
+        first_counts = seed_demo_devices(session)
+        session.commit()
+    with Session(database_engine) as session:
+        second_counts = seed_demo_devices(session)
+        session.commit()
+
+    assert first_counts == (len(DEMO_DEVICES), 0)
+    assert second_counts == (0, len(DEMO_DEVICES))
+    devices = client.get("/devices").json()
+    assert len(devices) == len(DEMO_DEVICES) + 1
+    assert next(
+        device for device in devices if device["device_id"] == unrelated["device_id"]
+    ) == unrelated
+
+    seeded = {device["name"]: device for device in devices}
+    for expected in DEMO_DEVICES:
+        actual = seeded[expected.name]
+        assert actual["device_type"] == expected.device_type
+        assert actual["ip_address"] == str(expected.ip_address)
+        assert actual["status"] == expected.status
 
 
 def test_offline_transition_persists_exactly_one_alert(

@@ -1,10 +1,17 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models import AlertRow, DeviceRow
-from app.models import AlertResponse, DeviceResponse, DeviceStatus, StatusUpdate
+from app.device_ids import parse_device_id
+from app.models import (
+    AlertResponse,
+    DeviceResponse,
+    DeviceStatus,
+    DeviceType,
+    StatusUpdate,
+)
 
 
 class SQLAlchemyDeviceRepository:
@@ -37,8 +44,39 @@ class SQLAlchemyDeviceRepository:
             )
         )
 
-    def list_devices(self) -> list[DeviceResponse]:
-        rows = self._session.scalars(select(DeviceRow)).all()
+    def list_devices(
+        self,
+        status: DeviceStatus | None = None,
+        device_type: DeviceType | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[DeviceResponse]:
+        statement = select(DeviceRow)
+        if status is not None:
+            statement = statement.where(DeviceRow.status == status)
+        if device_type is not None:
+            statement = statement.where(DeviceRow.device_type == device_type)
+        if search and search.strip():
+            term = search.strip()
+            pattern = f"%{term}%"
+            search_conditions = [
+                DeviceRow.name.ilike(pattern),
+                DeviceRow.device_type.ilike(pattern),
+                DeviceRow.ip_address.ilike(pattern),
+                cast(DeviceRow.device_id, String).ilike(pattern),
+            ]
+            if term.upper().startswith("RTR-") and term[4:].isdecimal():
+                search_conditions.append(
+                    DeviceRow.device_id == parse_device_id(term.upper())
+                )
+            statement = statement.where(or_(*search_conditions))
+        statement = statement.order_by(DeviceRow.device_id)
+        if limit is not None:
+            statement = statement.limit(limit)
+        if offset is not None:
+            statement = statement.offset(offset)
+        rows = self._session.scalars(statement).all()
         return [self._device_response(row) for row in rows]
 
     def get_device(self, device_id: UUID) -> DeviceResponse | None:

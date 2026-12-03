@@ -13,11 +13,13 @@ from app.models import (
     DeviceResponse,
     DeviceStatus,
     DeviceSummaryResponse,
+    DeviceType,
 )
 from app.repositories.contracts import DeviceRepository
 from app.repositories.dependencies import get_device_repository
 
 logger = structlog.get_logger(__name__)
+DEFAULT_PAGE_SIZE = 20
 
 
 class DeviceAlreadyExistsError(Exception):
@@ -45,8 +47,23 @@ class DeviceService:
         )
         return device.model_copy(deep=True)
 
-    def list(self) -> list[DeviceResponse]:
-        return self._repository.list_devices()
+    def list(
+        self,
+        status: DeviceStatus | None = None,
+        device_type: DeviceType | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[DeviceResponse]:
+        if offset is not None and limit is None:
+            limit = DEFAULT_PAGE_SIZE
+        return self._repository.list_devices(
+            status=status,
+            device_type=device_type,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
 
     def get_device_summary(self) -> DeviceSummaryResponse:
         devices = self._repository.list_devices()
