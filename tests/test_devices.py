@@ -567,6 +567,36 @@ def test_openapi_documents_examples_errors_and_success_codes() -> None:
     assert model_schemas["StatusUpdate"]["examples"][0]["status"] == "offline"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"device_type": "router", "ip_address": "192.0.2.10"},
+        {"name": "router", "ip_address": "192.0.2.10"},
+        {"name": "router", "device_type": "router"},
+        {"name": "", "device_type": "router", "ip_address": "192.0.2.10"},
+        {"name": "   ", "device_type": "router", "ip_address": "192.0.2.10"},
+        {
+            "name": "r" * 101,
+            "device_type": "router",
+            "ip_address": "192.0.2.10",
+        },
+        {
+            "name": "router",
+            "device_type": "firewall",
+            "ip_address": "192.0.2.10",
+        },
+    ],
+)
+def test_device_registration_rejects_invalid_fields(
+    client: TestClient, payload: dict[str, str]
+) -> None:
+    response = client.post("/devices", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]
+    assert client.get("/devices").json() == []
+
+
 def test_device_rejects_non_ipv4_address(client: TestClient) -> None:
     response = client.post(
         "/devices",

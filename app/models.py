@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from app.device_ids import format_device_id
 
@@ -29,6 +29,13 @@ class DeviceCreate(BaseModel):
     device_type: DeviceType
     ip_address: ipaddress.IPv4Address
     status: DeviceStatus = "online"
+
+    @field_validator("name")
+    @classmethod
+    def name_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("name must not be blank")
+        return value
 
 
 class DeviceResponse(BaseModel):

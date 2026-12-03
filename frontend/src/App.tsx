@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ArrowUpRight, Boxes, ChevronDown, CircleHelp, ClipboardList, ExternalLink, Layers3, LoaderCircle, Network, RefreshCw, Server, Wifi, WifiOff } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowUpRight, Boxes, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, ExternalLink, Layers3, LoaderCircle, Network, Plus, RefreshCw, Server, Wifi, WifiOff, X } from 'lucide-react'
 import './App.css'
 
 type Device = {
@@ -15,16 +15,79 @@ type DeviceState =
   | { kind: 'error' }
   | { kind: 'success'; devices: Device[] }
 
+type DeviceForm = {
+  name: string
+  device_type: Device['device_type'] | ''
+  ip_address: string
+}
+
+type DeviceFormErrors = Partial<Record<keyof DeviceForm, string>>
+
+const DEVICES_ENDPOINT = '/api/devices'
+const DEVICE_TYPES: Device['device_type'][] = ['router', 'switch', 'server']
+const EMPTY_DEVICE_FORM: DeviceForm = {
+  name: '',
+  device_type: '',
+  ip_address: '',
+}
+
+function isIpv4Address(value: string): boolean {
+  const octets = value.split('.')
+  return octets.length === 4 && octets.every((octet) => /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(octet))
+}
+
+function validateDeviceForm(form: DeviceForm): DeviceFormErrors {
+  const errors: DeviceFormErrors = {}
+  const name = form.name.trim()
+
+  if (!name) errors.name = 'Enter a device name.'
+  else if (name.length > 100) errors.name = 'Device names must be 100 characters or fewer.'
+
+  if (!form.device_type) errors.device_type = 'Choose a device type.'
+  if (!isIpv4Address(form.ip_address.trim())) errors.ip_address = 'Enter a valid IPv4 address.'
+
+  return errors
+}
+
+function getRegistrationError(payload: unknown, statusCode: number): string {
+  if (statusCode === 409) return 'A device with this ID already exists. Please try again.'
+
+  if (typeof payload === 'object' && payload !== null && 'detail' in payload) {
+    const detail = payload.detail
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+      const messages = detail.flatMap((entry: unknown) => {
+        if (typeof entry === 'object' && entry !== null && 'msg' in entry && typeof entry.msg === 'string') {
+          return [entry.msg]
+        }
+        return []
+      })
+      if (messages.length > 0) return messages.join(' ')
+    }
+  }
+
+  return statusCode === 422
+    ? 'Please check the device details and try again.'
+    : 'Could not register the device. Please try again.'
+}
+
 function App() {
   const [state, setState] = useState<DeviceState>({ kind: 'loading' })
   const [requestNumber, setRequestNumber] = useState(0)
+  const [isRegistrationOpen, setIsRegistrationOpen] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [form, setForm] = useState<DeviceForm>(EMPTY_DEVICE_FORM)
+  const [formErrors, setFormErrors] = useState<DeviceFormErrors>({})
+  const [submissionError, setSubmissionError] = useState<string | null>(null)
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const dialogRef = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     const controller = new AbortController()
 
     async function loadDevices() {
       try {
-        const response = await fetch('/api/devices', { signal: controller.signal })
+        const response = await fetch(DEVICES_ENDPOINT, { signal: controller.signal })
         if (!response.ok) throw new Error('Could not load devices')
         const devices: Device[] = await response.json()
         if (!controller.signal.aborted) setState({ kind: 'success', devices })
@@ -37,9 +100,66 @@ function App() {
     return () => controller.abort()
   }, [requestNumber])
 
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (isRegistrationOpen && dialog && !dialog.open) dialog.showModal()
+  }, [isRegistrationOpen])
+
   function refreshDevices() {
     setState({ kind: 'loading' })
     setRequestNumber((current) => current + 1)
+  }
+
+  function openRegistrationForm() {
+    setForm(EMPTY_DEVICE_FORM)
+    setFormErrors({})
+    setSubmissionError(null)
+    setSuccessMessage(null)
+    setIsRegistrationOpen(true)
+  }
+
+  function closeRegistrationForm() {
+    if (isSubmitting) return
+    setIsRegistrationOpen(false)
+  }
+
+  async function submitRegistration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setSubmissionError(null)
+
+    const validationErrors = validateDeviceForm(form)
+    setFormErrors(validationErrors)
+    if (Object.keys(validationErrors).length > 0 || !form.device_type) return
+
+    setIsSubmitting(true)
+    try {
+      const response = await fetch(DEVICES_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: form.name.trim(),
+          device_type: form.device_type,
+          ip_address: form.ip_address.trim(),
+        }),
+      })
+
+      if (!response.ok) {
+        const errorPayload: unknown = await response.json().catch(() => null)
+        setSubmissionError(getRegistrationError(errorPayload, response.status))
+        return
+      }
+
+      const createdDevice: Device = await response.json()
+      setSuccessMessage(`${createdDevice.name} was added to the inventory.`)
+      setForm(EMPTY_DEVICE_FORM)
+      setFormErrors({})
+      setIsRegistrationOpen(false)
+      refreshDevices()
+    } catch {
+      setSubmissionError('Unable to reach NetPulse. Check the API connection and try again.')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const devices = state.kind === 'success' ? state.devices : []
@@ -60,7 +180,8 @@ function App() {
       <main className="main" id="devices">
         <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <strong>Devices</strong></div><div className="topbar-right"><span className="live-dot" /> Network workspace <span className="top-avatar">N</span></div></header>
         <div className="content">
-          <div className="page-heading"><div><div className="eyebrow"><span /> NETWORK MONITORING</div><h1>Devices</h1><p>Your network, all in one place.</p></div></div>
+          <div className="page-heading"><div><div className="eyebrow"><span /> NETWORK MONITORING</div><h1>Devices</h1><p>Your network, all in one place.</p></div><button className="primary-button add-device-button" onClick={openRegistrationForm}><Plus size={16} /> Add Device</button></div>
+          {successMessage && <div className="form-feedback" role="status"><CheckCircle2 size={18} /><span>{successMessage}</span><button className="icon-button" type="button" aria-label="Dismiss success message" onClick={() => setSuccessMessage(null)}><X size={16} /></button></div>}
           <section className="overview device-overview" aria-label="Device overview">
             <div className="overview-intro"><span className="section-kicker">AT A GLANCE</span><h2>Your network,<br />in numbers<span>.</span></h2><p>An overview of your devices.</p><div className="intro-decoration"><span /><span /><span /><span /></div></div>
             <div className="metric"><div className="metric-top"><span className="metric-icon coral"><Network size={19} /></span><ArrowUpRight size={16} /></div><div className="metric-value">{displayCount(devices.length)}</div><div className="metric-name">Total Devices</div><div className="metric-note">Devices in inventory</div></div>
@@ -74,6 +195,39 @@ function App() {
           </section>
           <footer className="page-footer"><span>NETPULSE / DEVICES</span><span>Network overview.</span></footer>
         </div>
+        {isRegistrationOpen && <dialog ref={dialogRef} className="registration-dialog" aria-labelledby="registration-title" onClose={() => setIsRegistrationOpen(false)}>
+          <section className="modal">
+            <div className="modal-heading">
+              <div className="modal-title-group"><span className="modal-icon"><Server size={20} /></span><div><div className="section-kicker">DEVICE REGISTRATION</div><h2 id="registration-title">Add <span>device</span></h2></div></div>
+              <button className="icon-button" type="button" aria-label="Close registration form" onClick={closeRegistrationForm} disabled={isSubmitting}><X size={18} /></button>
+            </div>
+            <p className="modal-description">Add a network device to your inventory. New devices start online.</p>
+            <form onSubmit={submitRegistration} noValidate aria-busy={isSubmitting}>
+              <label htmlFor="device-name">Device name <span aria-hidden="true">*</span>
+                <input id="device-name" name="name" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. edge-router-01" maxLength={100} autoComplete="off" required autoFocus aria-invalid={Boolean(formErrors.name)} aria-describedby={formErrors.name ? 'device-name-error' : undefined} />
+                {formErrors.name && <small className="field-error" id="device-name-error">{formErrors.name}</small>}
+              </label>
+              <div className="form-row">
+                <label htmlFor="device-type">Device type <span aria-hidden="true">*</span>
+                  <select id="device-type" name="device_type" value={form.device_type} onChange={(event) => setForm((current) => ({ ...current, device_type: event.target.value as DeviceForm['device_type'] }))} required aria-invalid={Boolean(formErrors.device_type)} aria-describedby={formErrors.device_type ? 'device-type-error' : undefined}>
+                    <option value="">Select type</option>
+                    {DEVICE_TYPES.map((deviceType) => <option key={deviceType} value={deviceType}>{deviceType[0].toUpperCase() + deviceType.slice(1)}</option>)}
+                  </select>
+                  {formErrors.device_type && <small className="field-error" id="device-type-error">{formErrors.device_type}</small>}
+                </label>
+                <label htmlFor="device-ip">IPv4 address <span aria-hidden="true">*</span>
+                  <input id="device-ip" name="ip_address" value={form.ip_address} onChange={(event) => setForm((current) => ({ ...current, ip_address: event.target.value }))} placeholder="192.0.2.10" inputMode="decimal" maxLength={15} autoComplete="off" required aria-invalid={Boolean(formErrors.ip_address)} aria-describedby={formErrors.ip_address ? 'device-ip-error' : undefined} />
+                  {formErrors.ip_address && <small className="field-error" id="device-ip-error">{formErrors.ip_address}</small>}
+                </label>
+              </div>
+              {submissionError && <div className="form-error" role="alert">{submissionError}</div>}
+              <div className="modal-actions">
+                <button className="secondary-button" type="button" onClick={closeRegistrationForm} disabled={isSubmitting}>Cancel</button>
+                <button className="primary-button" type="submit" disabled={isSubmitting}>{isSubmitting ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}{isSubmitting ? 'Registering…' : 'Register device'}</button>
+              </div>
+            </form>
+          </section>
+        </dialog>}
       </main>
     </div>
   )
