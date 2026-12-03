@@ -103,6 +103,27 @@ def test_device_list_filters_search_and_paginates(
     assert [device["device_id"] for device in all_devices.json()] == expected_ids
     assert all_devices.headers["X-Request-ID"] == "device-list-all-01"
 
+    online = client.get("/devices", params={"status": "online"})
+    offline = client.get("/devices", params={"status": "offline"})
+    assert [device["device_id"] for device in online.json()] == [
+        expected_ids[0], expected_ids[3]
+    ]
+    assert [device["device_id"] for device in offline.json()] == [
+        expected_ids[1], expected_ids[2]
+    ]
+
+    for device_type, indexes in (
+        ("router", [0, 2]),
+        ("switch", [1]),
+        ("server", [3]),
+    ):
+        filtered_by_type = client.get(
+            "/devices", params={"device_type": device_type}
+        )
+        assert [device["device_id"] for device in filtered_by_type.json()] == [
+            expected_ids[index] for index in indexes
+        ]
+
     filtered = client.get(
         "/devices?status=offline&device_type=router&search=CORE"
     )
@@ -111,6 +132,7 @@ def test_device_list_filters_search_and_paginates(
         device["device_id"]
         for device in client.get("/devices?search=192.0.2.42").json()
     ] == [expected_ids[1]]
+    assert client.get("/devices?search=no-such-device").json() == []
 
     page = client.get("/devices?limit=2&offset=1")
     assert [device["device_id"] for device in page.json()] == expected_ids[1:3]
