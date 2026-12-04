@@ -3,15 +3,12 @@ import io
 import json
 import logging
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import structlog
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
 from app import logging_config
 from app.db.database import Base
 from app.device_ids import format_device_id
@@ -25,6 +22,8 @@ from app.services.device_service import (
     DeviceService,
 )
 from app.services.probe import simulate_device_probe
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 
 @pytest.fixture(params=["memory", "sqlalchemy"])
@@ -46,9 +45,7 @@ def service(repository: DeviceRepository) -> DeviceService:
     return DeviceService(repository)
 
 
-def make_device(
-    status: str = "online", device_type: str = "router"
-) -> DeviceResponse:
+def make_device(status: str = "online", device_type: str = "router") -> DeviceResponse:
     return DeviceResponse(
         device_id=uuid4(),
         name="edge-router",
@@ -132,7 +129,7 @@ def test_online_to_offline_transition_creates_one_alert(
     assert len(alerts) == 1
     assert alerts[0].device_id == device.device_id
     assert alerts[0].message == f"Device {device.device_id} went offline."
-    assert alerts[0].timestamp.tzinfo == timezone.utc
+    assert alerts[0].timestamp.tzinfo == UTC
 
 
 def test_repeated_offline_update_does_not_create_another_alert(
@@ -214,10 +211,13 @@ def test_logging_configuration_runs_once_without_replacing_handlers() -> None:
     assert logging.getLogger().handlers == original_handlers
     assert uvicorn_logger.handlers == uvicorn_handlers
     assert logging.getLogger("app").handlers == configured_handlers
-    assert sum(
-        getattr(handler, "_netpulse_json_handler", False)
-        for handler in configured_handlers
-    ) == 1
+    assert (
+        sum(
+            getattr(handler, "_netpulse_json_handler", False)
+            for handler in configured_handlers
+        )
+        == 1
+    )
     assert logging.getLogger("app").level == logging.INFO
     assert logging.getLogger("app").propagate is False
 

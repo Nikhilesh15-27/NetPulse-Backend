@@ -1,22 +1,29 @@
-from sqlalchemy import func, select, update
-from sqlalchemy.engine import Engine
-
-from app.db.models import AlertRow, DeviceRow
+from app.db.models import ALERT_DEVICE_LATEST_INDEX, AlertRow, DeviceRow
 from app.device_ids import (
     FIRST_DEVICE_NUMBER,
     device_number,
     format_device_id,
     make_device_uuid,
 )
+from sqlalchemy import func, select, update
+from sqlalchemy.engine import Engine
 
 
 def migrate_legacy_device_ids(engine: Engine) -> None:
     with engine.begin() as connection:
-        device_ids = connection.execute(
-            select(DeviceRow.device_id).order_by(DeviceRow.device_id)
-        ).scalars().all()
+        device_ids = (
+            connection.execute(
+                select(DeviceRow.device_id).order_by(DeviceRow.device_id)
+            )
+            .scalars()
+            .all()
+        )
         highest = max(
-            (number for device_id in device_ids if (number := device_number(device_id)) is not None),
+            (
+                number
+                for device_id in device_ids
+                if (number := device_number(device_id)) is not None
+            ),
             default=FIRST_DEVICE_NUMBER - 1,
         )
 
@@ -40,3 +47,5 @@ def migrate_legacy_device_ids(engine: Engine) -> None:
                     ),
                 )
             )
+
+        ALERT_DEVICE_LATEST_INDEX.create(bind=connection, checkfirst=True)

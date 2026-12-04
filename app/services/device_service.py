@@ -1,14 +1,13 @@
 import builtins
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import structlog
-from fastapi import Depends
-
 from app import events
 from app.device_ids import format_device_id, next_device_id
 from app.models import (
     AlertResponse,
+    DeviceAnalyticsResponse,
     DeviceCreate,
     DeviceResponse,
     DeviceStatus,
@@ -17,6 +16,7 @@ from app.models import (
 )
 from app.repositories.contracts import DeviceRepository
 from app.repositories.dependencies import get_device_repository
+from fastapi import Depends
 
 logger = structlog.get_logger(__name__)
 DEFAULT_PAGE_SIZE = 20
@@ -42,9 +42,7 @@ class DeviceService:
         if self._repository.get_device(device.device_id) is not None:
             raise DeviceAlreadyExistsError(device.device_id)
         self._repository.add_device(device)
-        logger.info(
-            "device_registered", device_id=format_device_id(device.device_id)
-        )
+        logger.info("device_registered", device_id=format_device_id(device.device_id))
         return device.model_copy(deep=True)
 
     def list(
@@ -83,6 +81,9 @@ class DeviceService:
 
     def list_alerts(self) -> builtins.list[AlertResponse]:
         return self._repository.list_alerts()
+
+    def get_device_analytics(self) -> DeviceAnalyticsResponse:
+        return self._repository.get_device_analytics()
 
     def get(self, device_id: UUID) -> DeviceResponse:
         device = self._repository.get_device(device_id)

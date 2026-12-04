@@ -3,12 +3,11 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
-
 from app.device_ids import format_device_id
 from app.models import AlertResponse
 
@@ -45,7 +44,7 @@ def create_offline_alert(repository: DeviceRepository, device_id: UUID) -> None:
     alert = AlertResponse(
         device_id=device_id,
         message=f"Device {format_device_id(device_id)} went offline.",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
     )
     repository.save_alert(alert)
     logger.info("offline_alert_created", device_id=format_device_id(device_id))

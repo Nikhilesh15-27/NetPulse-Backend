@@ -1,0 +1,47 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="NetPulse network device monitoring">
+    <title>{% block title %}NetPulse{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'devices/styles.css' %}">
+</head>
+<body>
+    <div class="app-shell">
+        <aside class="sidebar">
+            <a class="brand" href="{% url 'devices:dashboard' %}">
+                <span class="brand-mark" aria-hidden="true">N</span>
+                <span>NetPulse<small>NETWORK OPERATIONS</small></span>
+            </a>
+            <p class="nav-label">WORKSPACE</p>
+            <nav aria-label="Main navigation">
+                <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'devices:dashboard' %}">
+                    <span aria-hidden="true">◫</span> Overview
+                </a>
+                <a class="nav-link {% if request.resolver_match.url_name == 'device-list' %}active{% endif %}" href="{% url 'devices:device-list' %}">
+                    <span aria-hidden="true">▤</span> Devices
+                </a>
+                <a class="nav-link" href="{% url 'admin:index' %}">
+                    <span aria-hidden="true">⚙</span> Administration
+                </a>
+            </nav>
+            <div class="sidebar-footer">
+                <span class="status-pulse"></span>
+                <span>Monitoring workspace<small>Device inventory</small></span>
+            </div>
+        </aside>
+        <main class="main-content">
+            <header class="topbar">
+                <span>Network operations</span>
+                <a class="admin-link" href="{% url 'admin:index' %}">Django Admin <span aria-hidden="true">↗</span></a>
+            </header>
+            <div class="page-content">
+                {% block content %}{% endblock %}
+            </div>
+            <footer class="page-footer">NetPulse <span>·</span> Network visibility at a glance</footer>
+        </main>
+    </div>
+</body>
+</html>

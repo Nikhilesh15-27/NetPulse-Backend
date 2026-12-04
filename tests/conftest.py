@@ -1,18 +1,19 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+import app.main
 import pytest
+from app.db import database
+from app.db.database import Base
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db import database
-from app.db.database import Base
-import app.main
-
 
 @pytest.fixture(autouse=True)
-def database_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
+def database_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Engine]:
     engine = create_engine(
         f"sqlite:///{tmp_path / 'test.db'}",
         connect_args={"check_same_thread": False},

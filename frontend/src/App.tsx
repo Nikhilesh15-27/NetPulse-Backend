@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowUpRight, Boxes, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, ExternalLink, Layers3, LoaderCircle, Network, Plus, RefreshCw, Search, Server, Wifi, WifiOff, X } from 'lucide-react'
+import { Activity, ArrowUpRight, Bell, Boxes, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, ExternalLink, Layers3, LoaderCircle, Network, Plus, RefreshCw, Search, Server, Wifi, WifiOff, X } from 'lucide-react'
 import './App.css'
 import './DeviceFilters.css'
+import './DeviceAnalytics.css'
 
 type Device = {
   device_id: string
@@ -18,6 +19,43 @@ type DeviceState =
   | { kind: 'error' }
   | { kind: 'success'; devices: Device[] }
 
+type DeviceTypeStatusCount = {
+  device_type: DeviceType
+  status: DeviceStatus
+  count: number
+}
+
+type DeviceAlertCount = {
+  device_id: string
+  device_name: string
+  device_type: DeviceType
+  status: DeviceStatus
+  alert_count: number
+}
+
+type LatestDeviceAlert = {
+  device_id: string
+  device_name: string
+  message: string
+  timestamp: string
+}
+
+type DeviceAnalytics = {
+  total_devices: number
+  online_devices: number
+  offline_devices: number
+  counts_by_type_and_status: DeviceTypeStatusCount[]
+  total_alerts: number
+  alert_counts_per_device: DeviceAlertCount[]
+  repeated_alert_devices: DeviceAlertCount[]
+  latest_alerts: LatestDeviceAlert[]
+}
+
+type AnalyticsState =
+  | { kind: 'loading' }
+  | { kind: 'error' }
+  | { kind: 'success'; analytics: DeviceAnalytics }
+
 type DeviceForm = {
   name: string
   device_type: Device['device_type'] | ''
@@ -27,6 +65,7 @@ type DeviceForm = {
 type DeviceFormErrors = Partial<Record<keyof DeviceForm, string>>
 
 const DEVICES_ENDPOINT = '/api/devices'
+const DEVICE_ANALYTICS_ENDPOINT = '/api/analytics/devices'
 const DEVICE_TYPES: Device['device_type'][] = ['router', 'switch', 'server']
 const DEVICE_STATUSES: DeviceStatus[] = ['online', 'offline']
 const EMPTY_DEVICE_FORM: DeviceForm = {
@@ -40,6 +79,12 @@ async function getDevices(params: URLSearchParams, signal: AbortSignal): Promise
   const url = query ? `${DEVICES_ENDPOINT}?${query}` : DEVICES_ENDPOINT
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error('Could not load devices')
+  return response.json()
+}
+
+async function getDeviceAnalytics(signal: AbortSignal): Promise<DeviceAnalytics> {
+  const response = await fetch(DEVICE_ANALYTICS_ENDPOINT, { signal })
+  if (!response.ok) throw new Error('Could not load device analytics')
   return response.json()
 }
 
@@ -86,6 +131,7 @@ function getRegistrationError(payload: unknown, statusCode: number): string {
 function App() {
   const [state, setState] = useState<DeviceState>({ kind: 'loading' })
   const [summaryState, setSummaryState] = useState<DeviceState>({ kind: 'loading' })
+  const [analyticsState, setAnalyticsState] = useState<AnalyticsState>({ kind: 'loading' })
   const [requestNumber, setRequestNumber] = useState(0)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<DeviceStatus | ''>('')
@@ -136,6 +182,23 @@ function App() {
   }, [requestNumber])
 
   useEffect(() => {
+    const controller = new AbortController()
+
+    async function loadAnalytics() {
+      setAnalyticsState({ kind: 'loading' })
+      try {
+        const analytics = await getDeviceAnalytics(controller.signal)
+        if (!controller.signal.aborted) setAnalyticsState({ kind: 'success', analytics })
+      } catch {
+        if (!controller.signal.aborted) setAnalyticsState({ kind: 'error' })
+      }
+    }
+
+    void loadAnalytics()
+    return () => controller.abort()
+  }, [requestNumber])
+
+  useEffect(() => {
     const dialog = dialogRef.current
     if (isRegistrationOpen && dialog && !dialog.open) dialog.showModal()
   }, [isRegistrationOpen])
@@ -143,6 +206,7 @@ function App() {
   function refreshDevices() {
     setState({ kind: 'loading' })
     setSummaryState({ kind: 'loading' })
+    setAnalyticsState({ kind: 'loading' })
     setRequestNumber((current) => current + 1)
   }
 
@@ -206,12 +270,23 @@ function App() {
 
   const devices = state.kind === 'success' ? state.devices : []
   const summaryDevices = summaryState.kind === 'success' ? summaryState.devices : []
+  const analytics = analyticsState.kind === 'success' ? analyticsState.analytics : null
   const onlineCount = summaryDevices.filter((device) => device.status === 'online').length
   const offlineCount = summaryDevices.filter((device) => device.status === 'offline').length
   const formatCount = (count: number) => new Intl.NumberFormat('en-US').format(count)
   const summaryCount = summaryState.kind === 'success' ? formatCount(summaryDevices.length) : '—'
   const inventoryCount = state.kind === 'success' ? formatCount(devices.length) : '—'
   const hasActiveFilters = Boolean(search.trim() || statusFilter || deviceTypeFilter)
+  const maxDeviceTypeCount = analytics
+    ? Math.max(
+        1,
+        ...DEVICE_TYPES.map((deviceType) =>
+          analytics.counts_by_type_and_status
+            .filter((entry) => entry.device_type === deviceType)
+            .reduce((total, entry) => total + entry.count, 0),
+        ),
+      )
+    : 1
 
   return (
     <div className="app-shell">
@@ -233,6 +308,47 @@ function App() {
             <div className="metric"><div className="metric-top"><span className="metric-icon coral"><Network size={19} /></span><ArrowUpRight size={16} /></div><div className="metric-value">{summaryCount}</div><div className="metric-name">Total Devices</div><div className="metric-note">Devices in inventory</div></div>
             <div className="metric"><div className="metric-top"><span className="metric-icon mint"><Wifi size={19} /></span><ArrowUpRight size={16} /></div><div className="metric-value">{summaryState.kind === 'success' ? formatCount(onlineCount) : '—'}</div><div className="metric-name">Online Devices</div><div className="metric-note">Currently online</div></div>
             <div className="metric"><div className="metric-top"><span className="metric-icon yellow"><WifiOff size={19} /></span><ArrowUpRight size={16} /></div><div className="metric-value">{summaryState.kind === 'success' ? formatCount(offlineCount) : '—'}</div><div className="metric-name">Offline Devices</div><div className="metric-note">Currently offline</div></div>
+          </section>
+          <section className="analytics-section" aria-labelledby="analytics-heading" aria-busy={analyticsState.kind === 'loading'}>
+            <div className="analytics-section-heading"><div><div className="section-kicker">NETWORK HEALTH</div><h2 id="analytics-heading">Analytics</h2></div></div>
+            {analyticsState.kind === 'loading' && <div className="analytics-state" role="status"><LoaderCircle className="spin" size={21} /><span>Loading device analytics...</span></div>}
+            {analyticsState.kind === 'error' && <div className="analytics-state analytics-error" role="alert"><CircleHelp size={20} /><span>Couldn't load analytics. Check the API connection and try again.</span><button className="secondary-button" type="button" onClick={refreshDevices}>Retry</button></div>}
+            {analytics && <div className="analytics-grid">
+              <section className="analytics-panel" aria-labelledby="device-analytics-heading">
+                <div className="analytics-panel-heading"><span className="analytics-icon device-analytics-icon"><Activity size={18} /></span><div><h3 id="device-analytics-heading">Device Analytics</h3><p>Online and offline devices by type</p></div></div>
+                {analytics.total_devices === 0 ? <div className="analytics-empty">No device analytics yet.</div> : <>
+                  <div className="analytics-legend"><span><i className="online-swatch" /> Online</span><span><i className="offline-swatch" /> Offline</span></div>
+                  <div className="device-type-bars">
+                    {DEVICE_TYPES.map((deviceType) => {
+                      const online = analytics.counts_by_type_and_status.find((entry) => entry.device_type === deviceType && entry.status === 'online')?.count ?? 0
+                      const offline = analytics.counts_by_type_and_status.find((entry) => entry.device_type === deviceType && entry.status === 'offline')?.count ?? 0
+                      const total = online + offline
+                      return <div className="device-type-bar-row" key={deviceType}>
+                        <div className="device-type-bar-label"><strong>{deviceType[0].toUpperCase() + deviceType.slice(1)}</strong><span>{formatCount(total)}</span></div>
+                        <div className="analytics-bar" role="img" aria-label={`${deviceType}: ${online} online, ${offline} offline`}>
+                          <span className="analytics-bar-online" style={{ width: `${online / maxDeviceTypeCount * 100}%` }} />
+                          <span className="analytics-bar-offline" style={{ width: `${offline / maxDeviceTypeCount * 100}%` }} />
+                        </div>
+                        <div className="device-type-bar-counts"><span>{formatCount(online)} online</span><span>{formatCount(offline)} offline</span></div>
+                      </div>
+                    })}
+                  </div>
+                </>}
+              </section>
+              <section className="analytics-panel alert-analytics-panel" aria-labelledby="alert-analytics-heading">
+                <div className="analytics-panel-heading"><span className="analytics-icon alert-analytics-icon"><Bell size={18} /></span><div><h3 id="alert-analytics-heading">Alert Analytics</h3><p>Alert volume and device activity</p></div></div>
+                <div className="alert-analytics-totals">
+                  <div><strong>{formatCount(analytics.total_alerts)}</strong><span>Total alerts</span></div>
+                  <div><strong>{formatCount(analytics.repeated_alert_devices.length)}</strong><span>Repeated-alert devices</span></div>
+                </div>
+                <div className="analytics-subsection"><h4>Repeated-alert devices</h4>
+                  {analytics.repeated_alert_devices.length === 0 ? <p className="analytics-empty">No devices have repeated alerts.</p> : <div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Device</th><th>Type</th><th>Status</th><th>Alerts</th></tr></thead><tbody>{analytics.repeated_alert_devices.map((device) => <tr key={device.device_id}><td><strong>{device.device_name}</strong><small>{device.device_id}</small></td><td>{device.device_type}</td><td><span className={`status ${device.status === 'online' ? 'status-in' : 'status-out'}`}><span />{device.status}</span></td><td>{formatCount(device.alert_count)}</td></tr>)}</tbody></table></div>}
+                </div>
+                <div className="analytics-subsection latest-alerts-section"><h4>Latest alerts</h4>
+                  {analytics.latest_alerts.length === 0 ? <p className="analytics-empty">No alerts recorded.</p> : <div className="latest-alert-list">{analytics.latest_alerts.map((alert) => <article className="latest-alert-item" key={alert.device_id}><span className="latest-alert-mark" /><div className="latest-alert-copy"><strong>{alert.device_name}</strong><p>{alert.message}</p><small>{alert.device_id} · {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(alert.timestamp))}</small></div></article>)}</div>}
+                </div>
+              </section>
+            </div>}
           </section>
           <section className="inventory-section" aria-labelledby="inventory-heading">
             <div className="section-heading"><div><div className="section-kicker">THE FULL PICTURE</div><h2 id="inventory-heading">Device inventory <span>{inventoryCount}</span></h2><p>A closer look at your network devices.</p></div><button className="icon-button refresh-button" onClick={refreshDevices} aria-label="Refresh devices" title="Refresh devices" disabled={state.kind === 'loading'}><RefreshCw size={17} className={state.kind === 'loading' ? 'spin' : ''} /></button></div>

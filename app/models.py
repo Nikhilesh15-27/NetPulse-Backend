@@ -3,9 +3,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
-
 from app.device_ids import format_device_id
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 DeviceType = Literal["router", "switch", "server"]
 DeviceStatus = Literal["online", "offline"]
@@ -55,6 +54,46 @@ class DeviceSummaryResponse(BaseModel):
     online_count: int
     offline_count: int
     device_types: list[DeviceType]
+
+
+class DeviceTypeStatusCount(BaseModel):
+    device_type: DeviceType
+    status: DeviceStatus
+    count: int
+
+
+class DeviceAlertCount(BaseModel):
+    device_id: UUID
+    device_name: str
+    device_type: DeviceType
+    status: DeviceStatus
+    alert_count: int
+
+    @field_serializer("device_id", when_used="json")
+    def serialize_device_id(self, device_id: UUID) -> str:
+        return format_device_id(device_id)
+
+
+class LatestDeviceAlert(BaseModel):
+    device_id: UUID
+    device_name: str
+    message: str
+    timestamp: datetime
+
+    @field_serializer("device_id", when_used="json")
+    def serialize_device_id(self, device_id: UUID) -> str:
+        return format_device_id(device_id)
+
+
+class DeviceAnalyticsResponse(BaseModel):
+    total_devices: int
+    online_devices: int
+    offline_devices: int
+    counts_by_type_and_status: list[DeviceTypeStatusCount]
+    total_alerts: int
+    alert_counts_per_device: list[DeviceAlertCount]
+    repeated_alert_devices: list[DeviceAlertCount]
+    latest_alerts: list[LatestDeviceAlert]
 
 
 class ProbeResponse(BaseModel):

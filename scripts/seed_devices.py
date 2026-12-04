@@ -1,11 +1,10 @@
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.db.database import Base, SessionLocal, engine
 from app.db.models import DeviceRow
 from app.models import DeviceCreate
 from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
 from app.services.device_service import DeviceService
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 DEMO_DEVICES = (
     DeviceCreate(

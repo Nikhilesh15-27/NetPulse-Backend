@@ -38,9 +38,7 @@ def configure_logging(level: int = logging.INFO) -> None:
         shared_processors = [
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(
-                fmt="iso", utc=True, key="timestamp"
-            ),
+            structlog.processors.TimeStamper(fmt="iso", utc=True, key="timestamp"),
             _remove_raw_exception_fields,
         ]
         structlog.configure(

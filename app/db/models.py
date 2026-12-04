@@ -1,22 +1,25 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import String, Uuid
+from app.db.database import Base
+from sqlalchemy import Index, String, Uuid
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
-
-from app.db.database import Base
 
 
 class SQLiteDateTime(TypeDecorator[datetime]):
     impl = String
     cache_ok = True
 
-    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> str | None:
+    def process_bind_param(
+        self, value: datetime | None, dialect: Dialect
+    ) -> str | None:
         return value.isoformat() if value is not None else None
 
-    def process_result_value(self, value: str | None, dialect: Dialect) -> datetime | None:
+    def process_result_value(
+        self, value: str | None, dialect: Dialect
+    ) -> datetime | None:
         return datetime.fromisoformat(value) if value is not None else None
 
 
@@ -37,3 +40,11 @@ class AlertRow(Base):
     device_id: Mapped[UUID] = mapped_column(Uuid)
     message: Mapped[str] = mapped_column(String)
     timestamp: Mapped[datetime] = mapped_column(SQLiteDateTime())
+
+
+ALERT_DEVICE_LATEST_INDEX = Index(
+    "ix_alerts_device_latest",
+    AlertRow.device_id,
+    AlertRow.timestamp.desc(),
+    AlertRow.id.desc(),
+)

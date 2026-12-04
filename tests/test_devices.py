@@ -4,18 +4,11 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
 import structlog
-from fastapi import Request
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, sessionmaker
-from starlette.responses import Response
-
 from app.db.database import get_session
 from app.db.models import AlertRow, DeviceRow
 from app.device_ids import parse_device_id
@@ -28,7 +21,13 @@ from app.services.device_service import (
     DeviceNotFoundError,
     DeviceService,
 )
+from fastapi import Request
+from fastapi.testclient import TestClient
 from scripts.seed_devices import DEMO_DEVICES, seed_demo_devices
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.responses import Response
 
 
 @pytest.fixture
@@ -89,16 +88,24 @@ def test_device_list_filters_search_and_paginates(
 ) -> None:
     payloads = [
         {"name": "edge-router", "device_type": "router", "ip_address": "192.0.2.41"},
-        {"name": "edge-switch", "device_type": "switch", "ip_address": "192.0.2.42", "status": "offline"},
-        {"name": "core-router", "device_type": "router", "ip_address": "192.0.2.43", "status": "offline"},
+        {
+            "name": "edge-switch",
+            "device_type": "switch",
+            "ip_address": "192.0.2.42",
+            "status": "offline",
+        },
+        {
+            "name": "core-router",
+            "device_type": "router",
+            "ip_address": "192.0.2.43",
+            "status": "offline",
+        },
         {"name": "app-server", "device_type": "server", "ip_address": "192.0.2.44"},
     ]
     created = [client.post("/devices", json=payload).json() for payload in payloads]
     expected_ids = [device["device_id"] for device in created]
 
-    all_devices = client.get(
-        "/devices", headers={"X-Request-ID": "device-list-all-01"}
-    )
+    all_devices = client.get("/devices", headers={"X-Request-ID": "device-list-all-01"})
     assert all_devices.status_code == 200
     assert [device["device_id"] for device in all_devices.json()] == expected_ids
     assert all_devices.headers["X-Request-ID"] == "device-list-all-01"
@@ -106,10 +113,12 @@ def test_device_list_filters_search_and_paginates(
     online = client.get("/devices", params={"status": "online"})
     offline = client.get("/devices", params={"status": "offline"})
     assert [device["device_id"] for device in online.json()] == [
-        expected_ids[0], expected_ids[3]
+        expected_ids[0],
+        expected_ids[3],
     ]
     assert [device["device_id"] for device in offline.json()] == [
-        expected_ids[1], expected_ids[2]
+        expected_ids[1],
+        expected_ids[2],
     ]
 
     for device_type, indexes in (
@@ -117,16 +126,12 @@ def test_device_list_filters_search_and_paginates(
         ("switch", [1]),
         ("server", [3]),
     ):
-        filtered_by_type = client.get(
-            "/devices", params={"device_type": device_type}
-        )
+        filtered_by_type = client.get("/devices", params={"device_type": device_type})
         assert [device["device_id"] for device in filtered_by_type.json()] == [
             expected_ids[index] for index in indexes
         ]
 
-    filtered = client.get(
-        "/devices?status=offline&device_type=router&search=CORE"
-    )
+    filtered = client.get("/devices?status=offline&device_type=router&search=CORE")
     assert [device["device_id"] for device in filtered.json()] == [expected_ids[2]]
     assert [
         device["device_id"]
@@ -175,9 +180,7 @@ def test_device_list_rejects_invalid_pagination_and_echoes_request_id(
     client: TestClient, query: str
 ) -> None:
     request_id = "pagination-422"
-    response = client.get(
-        f"/devices?{query}", headers={"X-Request-ID": request_id}
-    )
+    response = client.get(f"/devices?{query}", headers={"X-Request-ID": request_id})
 
     assert response.status_code == 422
     assert response.headers["X-Request-ID"] == request_id
@@ -207,9 +210,14 @@ def test_seed_demo_devices_is_idempotent_and_preserves_existing_device(
     assert second_counts == (0, len(DEMO_DEVICES))
     devices = client.get("/devices").json()
     assert len(devices) == len(DEMO_DEVICES) + 1
-    assert next(
-        device for device in devices if device["device_id"] == unrelated["device_id"]
-    ) == unrelated
+    assert (
+        next(
+            device
+            for device in devices
+            if device["device_id"] == unrelated["device_id"]
+        )
+        == unrelated
+    )
 
     seeded = {device["name"]: device for device in devices}
     for expected in DEMO_DEVICES:
@@ -228,12 +236,18 @@ def test_offline_transition_persists_exactly_one_alert(
     )
     device_id = created.json()["device_id"]
 
-    assert client.patch(
-        f"/devices/{device_id}/status", json={"status": "offline"}
-    ).status_code == 200
-    assert client.patch(
-        f"/devices/{device_id}/status", json={"status": "offline"}
-    ).status_code == 200
+    assert (
+        client.patch(
+            f"/devices/{device_id}/status", json={"status": "offline"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/devices/{device_id}/status", json={"status": "offline"}
+        ).status_code
+        == 200
+    )
 
     with Session(database_engine) as session:
         alerts = session.scalars(select(AlertRow)).all()
@@ -243,7 +257,9 @@ def test_offline_transition_persists_exactly_one_alert(
     assert alerts[0].message == f"Device {device_id} went offline."
 
 
-def test_device_summary_returns_counts_and_sorted_unique_types(client: TestClient) -> None:
+def test_device_summary_returns_counts_and_sorted_unique_types(
+    client: TestClient,
+) -> None:
     empty_summary = client.get("/devices/summary")
     assert empty_summary.status_code == 200
     assert empty_summary.json() == {
@@ -282,7 +298,9 @@ def test_device_summary_returns_counts_and_sorted_unique_types(client: TestClien
     }
 
 
-def test_probe_is_simulated_and_does_not_change_device_state(client: TestClient) -> None:
+def test_probe_is_simulated_and_does_not_change_device_state(
+    client: TestClient,
+) -> None:
     created = client.post(
         "/devices",
         json={"name": "router", "device_type": "router", "ip_address": "192.0.2.20"},
@@ -348,7 +366,8 @@ def test_request_id_is_validated_echoed_and_bound_to_logs(
     warnings = [event for event in events if event["level"] == "warning"]
     completed = [event for event in events if event["event"] == "request_completed"]
     assert [event["request_id"] for event in warnings] == [
-        "lab-trace_201", invalid.headers["X-Request-ID"]
+        "lab-trace_201",
+        invalid.headers["X-Request-ID"],
     ]
     assert [event["event"] for event in completed] == [
         "request_completed",
@@ -459,12 +478,18 @@ def test_device_workflow_events_are_emitted_once_with_request_context(
     assert events[4]["device_id"] == device_id
     assert events[4]["previous_status"] == "online"
     assert events[4]["new_status"] == "offline"
-    assert [event["path"] for event in events if event["event"] == "request_completed"] == [
+    assert [
+        event["path"] for event in events if event["event"] == "request_completed"
+    ] == [
         "/devices",
         "/devices/{device_id}/status",
         "/devices/{device_id}/status",
     ]
-    assert [event["status_code"] for event in events if event["event"] == "request_completed"] == [
+    assert [
+        event["status_code"]
+        for event in events
+        if event["event"] == "request_completed"
+    ] == [
         201,
         200,
         200,
@@ -515,7 +540,9 @@ def test_domain_exception_handlers_emit_one_safe_warning_each(
     ]
     assert all(event["event"] == "domain_error" for event in warnings)
     assert not any(event["event"] == "device_not_found" for event in events)
-    assert len([event for event in events if event["event"] == "request_completed"]) == 3
+    assert (
+        len([event for event in events if event["event"] == "request_completed"]) == 3
+    )
 
 
 def test_unexpected_exception_logs_safe_stack_and_one_completion() -> None:
@@ -734,7 +761,7 @@ def test_offline_alert_only_on_online_to_offline_transition() -> None:
     assert len(alerts) == 1
     assert alerts[0].device_id == online.device_id
     assert alerts[0].message == f"Device {online.device_id} went offline."
-    assert alerts[0].timestamp.tzinfo == timezone.utc
+    assert alerts[0].timestamp.tzinfo == UTC
 
     service.update_status(online.device_id, "offline")
     assert len(repository.list_alerts()) == 1

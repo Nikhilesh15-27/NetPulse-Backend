@@ -1,9 +1,8 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
-
 from app.models import AlertResponse
 from app.services.device_service import DeviceService, get_device_service
+from fastapi import APIRouter, Depends
 
 router = APIRouter(tags=["alerts"])
 ServiceDependency = Annotated[DeviceService, Depends(get_device_service)]

@@ -1,5 +1,143 @@
 # NetPulse
 
+## Independent Django capstone
+
+The root-level Django project is a standalone device inventory/admin implementation. It does not integrate with the FastAPI application described below and uses its own `db.sqlite3`.
+
+### Setup
+
+Use Python 3.12 or newer. Check the interpreter, create `.venv` only if it does not already exist, then activate it and install the single root requirements file:
+
+```powershell
+py --version
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Skip `py -m venv .venv` when the environment already exists.
+
+In Windows PowerShell, if script activation is blocked for the current terminal, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` and activate again. On macOS/Linux, activate with `source .venv/bin/activate`.
+
+Check the installed Django version and project configuration:
+
+```powershell
+python --version
+python -m django --version
+python manage.py check
+```
+
+### Django ORM
+
+Use the ORM through Django's shell; for example:
+
+```powershell
+python manage.py shell
+```
+
+```python
+from devices.models import Device
+
+Device.objects.create(
+    device_id="RTR-001",
+    device_name="Core Router",
+    device_type=Device.DeviceType.ROUTER,
+    ip_address="192.0.2.10",
+    location="Data Center",
+)
+Device.objects.filter(status=Device.Status.ONLINE)
+Device.objects.get(device_id="RTR-001")
+```
+
+The ORM maps Python query expressions to SQL: `Device.objects.all()` builds a `SELECT` for device rows, `.count()` uses a database count, and `.filter(...)` adds `WHERE` conditions. For example, `device_name__icontains` becomes a case-insensitive substring match (implemented by the active database backend). Django executes the generated SQL against the configured SQLite database and converts returned rows to `Device` instances.
+
+Examples to run in `python manage.py shell`:
+
+```python
+Device.objects.all()
+Device.objects.count()
+Device.objects.filter(status="Online")
+Device.objects.filter(device_type="Router")
+Device.objects.filter(location="Chennai")
+Device.objects.filter(device_name__icontains="server")
+```
+
+### Migrations
+
+Create migrations after model changes, apply them to the independent default SQLite database, and check migration state:
+
+```powershell
+python manage.py makemigrations
+python manage.py migrate
+python manage.py makemigrations --check --dry-run
+python manage.py showmigrations devices
+```
+
+The generated database is `db.sqlite3` at the workspace root and is excluded from Git.
+
+### Django Admin
+
+Create an administrator interactively—Django prompts for the username, email, and password. Credentials are not stored in source code:
+
+```powershell
+python manage.py createsuperuser
+```
+
+Start the development server on the verified port and sign in at `http://127.0.0.1:8085/admin/`:
+
+```powershell
+python manage.py runserver
+```
+
+The Devices admin supports Django's built-in create, edit, view, and delete workflows, with search, filters, and device-ID ordering. The server-rendered inventory also links directly to the Admin add-device form.
+
+### Django frontend
+
+Run the standalone Django app on port 8085:
+
+```powershell
+python manage.py runserver 8085
+```
+
+Routes:
+
+| Path | Page |
+| --- | --- |
+| `/` | ORM-powered overview dashboard |
+| `/devices/` | Searchable, filterable device inventory |
+| `/admin/` | Django Admin |
+
+The inventory uses GET parameters for search, device type, and status. Applying or clearing filters only changes the query string; it does not modify device records.
+
+The request follows Django's MTV flow: **browser → URL configuration → view → model/ORM → SQLite → template → browser**. The URL maps the request to a view, which queries `Device` through the ORM; Django renders the result in a template and returns the HTML response to the browser.
+
+### Seed devices
+
+Run the idempotent seed command from the project root:
+
+```powershell
+python manage.py seed_devices
+```
+
+The command defines 15 network devices—5 routers, 5 switches, and 5 servers—with private IP addresses across Chennai, Bengaluru, Hyderabad, Coimbatore, and Mumbai. On a fresh database it creates 15 devices: 11 Online, 4 Offline, and 5 distinct locations. If records already exist, the dashboard and inventory show actual database totals. Records with a seed ID are reported as existing and are never overwritten; unrelated learner records are left in place. The command prints created, existing, and current total counts.
+
+### Screenshot checklist
+
+- [ ] Dashboard shows data-driven device, Online, Offline, and distinct-location totals.
+- [ ] Inventory displays all device columns and the Add device link.
+- [ ] Search works for device name, ID, IP address, and location.
+- [ ] Type and status filters can be applied together and cleared.
+- [ ] Django Admin device list supports ID/name/IP search and type/status filters.
+- [ ] Admin Add Device link opens the Django Admin creation page.
+
+Run the app tests with:
+
+```powershell
+python manage.py test devices
+```
+
+---
+
 NetPulse is a modular FastAPI application for registering devices, tracking their online status, and listing offline alerts. It uses a SQLite repository that implements the `DeviceRepository` protocol.
 
 ## Run

@@ -1,19 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
-from uuid import UUID, uuid4
-
-import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
-from sqlalchemy import (
-    Column, DateTime, Integer, MetaData, String, Table, Uuid, create_engine,
-    inspect, select,
-)
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, sessionmaker
+from uuid import uuid4
 
 import app.main as application_module
+import pytest
 from app.db import database
 from app.db.database import Base, SessionDependency
 from app.db.migrations import migrate_legacy_device_ids
@@ -23,6 +14,22 @@ from app.main import app
 from app.models import AlertResponse, DeviceResponse
 from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
 from app.services.device_service import DeviceService
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Uuid,
+    create_engine,
+    inspect,
+    select,
+)
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 
 def test_app_uses_isolated_database(database_engine: Engine, tmp_path: Path) -> None:
@@ -70,10 +77,20 @@ def test_startup_creates_tables(monkeypatch, tmp_path) -> None:
         inspector = inspect(engine)
         assert set(inspector.get_table_names()) == {"devices", "alerts"}
         assert {column["name"] for column in inspector.get_columns("devices")} == {
-            "device_id", "name", "device_type", "ip_address", "status"
+            "device_id",
+            "name",
+            "device_type",
+            "ip_address",
+            "status",
         }
         assert {column["name"] for column in inspector.get_columns("alerts")} == {
-            "id", "device_id", "message", "timestamp"
+            "id",
+            "device_id",
+            "message",
+            "timestamp",
+        }
+        assert {index["name"] for index in inspector.get_indexes("alerts")} == {
+            "ix_alerts_device_latest"
         }
 
     engine.dispose()
@@ -103,18 +120,31 @@ def test_api_uses_transactional_sqlite_repository(monkeypatch, tmp_path) -> None
                 lambda _device_ids: parse_device_id(device_id),
             )
             assert client.post("/devices", json=payload).status_code == 409
-        assert client.post("/devices", json={**payload, "ip_address": "invalid"}).status_code == 422
+        assert (
+            client.post(
+                "/devices", json={**payload, "ip_address": "invalid"}
+            ).status_code
+            == 422
+        )
         assert client.get(f"/devices/{uuid4()}").status_code == 404
         assert client.get("/devices").json() == [created.json()]
         assert client.get(f"/devices/{device_id}/probe").json() == {
-            "device_id": device_id, "reachable": True, "simulated": True,
+            "device_id": device_id,
+            "reachable": True,
+            "simulated": True,
         }
-        assert client.patch(
-            f"/devices/{device_id}/status", json={"status": "offline"}
-        ).status_code == 200
-        assert client.patch(
-            f"/devices/{device_id}/status", json={"status": "offline"}
-        ).status_code == 200
+        assert (
+            client.patch(
+                f"/devices/{device_id}/status", json={"status": "offline"}
+            ).status_code
+            == 200
+        )
+        assert (
+            client.patch(
+                f"/devices/{device_id}/status", json={"status": "offline"}
+            ).status_code
+            == 200
+        )
         assert client.get("/devices/summary").json() == {
             "total_devices": 1,
             "online_count": 0,
@@ -146,9 +176,14 @@ def test_api_rolls_back_status_when_alert_saving_fails(monkeypatch, tmp_path) ->
     monkeypatch.setattr(database, "SessionLocal", session_factory)
 
     with TestClient(app, raise_server_exceptions=False) as client:
-        created = client.post("/devices", json={
-            "name": "router", "device_type": "router", "ip_address": "192.0.2.1",
-        })
+        created = client.post(
+            "/devices",
+            json={
+                "name": "router",
+                "device_type": "router",
+                "ip_address": "192.0.2.1",
+            },
+        )
         assert created.status_code == 201
         device_id = created.json()["device_id"]
 
@@ -158,15 +193,20 @@ def test_api_rolls_back_status_when_alert_saving_fails(monkeypatch, tmp_path) ->
         def fail_alert(repository, alert) -> None:
             original_save_alert(repository, alert)
             repository._session.flush()
-            staged_device = repository._session.get(DeviceRow, parse_device_id(device_id))
+            staged_device = repository._session.get(
+                DeviceRow, parse_device_id(device_id)
+            )
             staged_alerts = repository._session.scalars(select(AlertRow)).all()
             staged_changes.append((staged_device.status, len(staged_alerts)))
             raise RuntimeError("alert storage failed")
 
         monkeypatch.setattr(SQLAlchemyDeviceRepository, "save_alert", fail_alert)
-        assert client.patch(
-            f"/devices/{device_id}/status", json={"status": "offline"}
-        ).status_code == 500
+        assert (
+            client.patch(
+                f"/devices/{device_id}/status", json={"status": "offline"}
+            ).status_code
+            == 500
+        )
         assert staged_changes == [("offline", 1)]
 
     with session_factory() as session:
@@ -175,7 +215,9 @@ def test_api_rolls_back_status_when_alert_saving_fails(monkeypatch, tmp_path) ->
     engine.dispose()
 
 
-def test_api_does_not_fall_back_when_database_is_unavailable(monkeypatch, tmp_path) -> None:
+def test_api_does_not_fall_back_when_database_is_unavailable(
+    monkeypatch, tmp_path
+) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'unavailable.db'}")
     monkeypatch.setattr("app.main.engine", engine)
 
@@ -206,7 +248,7 @@ def test_startup_migrates_existing_device_and_alert_ids(tmp_path) -> None:
             AlertRow(
                 device_id=legacy_id,
                 message=f"Device {legacy_id} went offline.",
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
             )
         )
         session.commit()
@@ -251,7 +293,7 @@ def test_sqlalchemy_repository_round_trip_and_alert_rule(tmp_path) -> None:
         alert = repository.list_alerts()[0]
         assert alert.device_id == device.device_id
         assert alert.message == f"Device {device.device_id} went offline."
-        assert alert.timestamp.tzinfo == timezone.utc
+        assert alert.timestamp.tzinfo == UTC
         assert repository.delete_device(device.device_id) is True
         assert repository.get_device(device.device_id) is None
         assert repository.delete_device(device.device_id) is False
@@ -259,7 +301,9 @@ def test_sqlalchemy_repository_round_trip_and_alert_rule(tmp_path) -> None:
         session.rollback()
 
     with session_factory() as session:
-        assert SQLAlchemyDeviceRepository(session).get_device(device.device_id) is not None
+        assert (
+            SQLAlchemyDeviceRepository(session).get_device(device.device_id) is not None
+        )
     engine.dispose()
 
 
@@ -283,7 +327,7 @@ def test_sqlalchemy_repository_rolls_back_uncommitted_inserts(tmp_path) -> None:
             AlertResponse(
                 device_id=device_id,
                 message="offline",
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
             )
         )
         assert len(repository.list_devices()) == len(repository.list_alerts()) == 1
@@ -302,7 +346,7 @@ def test_sqlalchemy_repository_preserves_alert_timestamps(tmp_path) -> None:
     session_factory = sessionmaker(bind=engine)
     device_id = uuid4()
     alerts = [
-        AlertResponse(device_id=device_id, message="utc", timestamp=datetime.now(timezone.utc)),
+        AlertResponse(device_id=device_id, message="utc", timestamp=datetime.now(UTC)),
         AlertResponse(
             device_id=device_id,
             message="offset",
@@ -345,7 +389,7 @@ def test_repository_works_with_existing_datetime_column(tmp_path) -> None:
         )
 
     new_alert = AlertResponse(
-        device_id=device_id, message="new", timestamp=datetime.now(timezone.utc)
+        device_id=device_id, message="new", timestamp=datetime.now(UTC)
     )
     with Session(engine) as session:
         repository = SQLAlchemyDeviceRepository(session)
@@ -387,7 +431,7 @@ def test_function_scoped_session_commits_and_rolls_back(monkeypatch, tmp_path) -
             AlertRow(
                 device_id=device_id,
                 message="discarded",
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
             )
         )
         session.flush()

@@ -1,28 +1,27 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends, Path, Query, status
-import structlog
 
+import structlog
 from app.device_ids import (
     DEVICE_ID_PATH_PATTERN,
     format_device_id,
     parse_device_id,
 )
-
 from app.models import (
     DeviceCreate,
-    ProbeResponse,
     DeviceResponse,
-    DeviceSummaryResponse,
-    ErrorResponse,
-    StatusUpdate,
     DeviceStatus,
+    DeviceSummaryResponse,
     DeviceType,
+    ErrorResponse,
+    ProbeResponse,
+    StatusUpdate,
 )
 from app.services.device_service import (
     DeviceService,
     get_device_service,
 )
 from app.services.probe import simulate_device_probe
+from fastapi import APIRouter, Depends, Path, Query, status
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 ServiceDependency = Annotated[DeviceService, Depends(get_device_service)]
