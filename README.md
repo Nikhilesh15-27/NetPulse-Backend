@@ -158,7 +158,7 @@ Frontend API-client tests are **8 passed**, covering token scoping, safe errors,
 
 Actual browser verification covered admin/viewer login and profiles, inventory/analytics rendering, admin-only controls and blank registration dialog, viewer control exclusion, search/status/type filters, data refresh, logout, reload ending the memory session, desktop and 390px layouts, no initial protected requests, and no auth browser storage. A request using a genuinely expired signed token returned `401` and cleared the dashboard. A delayed response arriving after logout did not restore dashboard data. Injected `403`, `422` and network failures verified safe UI messages; `403` preserved the session. Real viewer POST/PATCH requests independently returned `403`. Live preflights allowed both configured local origins.
 
-Eleven actual, credential-free screenshots are in [Evidence/Iteration/Iteration - 8/security](./Evidence/Iteration/Iteration%20-%208/security/): login, admin dashboard/registration dialog/offline filter, logout, viewer dashboard/server filter/mobile, reload, permission error, and expired session. No screenshots were taken with passwords filled or token/hash output visible.
+Eleven actual, credential-free screenshots are in [Evidence/Iteration - 8/security](./Evidence/Iteration%20-%208/security/): login, admin dashboard/registration dialog/offline filter, logout, viewer dashboard/server filter/mobile, reload, permission error, and expired session. No screenshots were taken with passwords filled or token/hash output visible.
 
 Pending checks: live admin write submissions were intentionally not performed against learner records; they passed through the real routes in isolated databases instead. Full assistive-technology and cross-browser testing is still pending.
 
@@ -168,15 +168,15 @@ This is a local HTTP demonstration, not production authentication infrastructure
 
 ## Hands-on 7 submission evidence
 
-The current secured FastAPI/React implementation is used for these captures (not the separate Django project). Screenshots are in [Evidence/Iteration/Iteration - 7](./Evidence/Iteration/Iteration%20-%207/):
+The current secured FastAPI/React implementation is used for these captures (not the separate Django project). Screenshots are in [Evidence/Iteration - 7](./Evidence/Iteration%20-%207/):
 
 | Screenshot | Actual evidence |
 | --- | --- |
-| `HandsOn07-Swagger-Analytics-200-Response.png` | Swagger Execute returned HTTP 200 from `GET /analytics/devices`; the complete JSON response and headers are visible. Token-bearing curl output is deliberately outside the capture. |
-| `HandsOn07-Dashboard-Distribution-Repeated-Latest-Alerts.png` | Device distribution, repeated-alert device `RTR-202`, and latest alerts from the real dashboard. |
-| `HandsOn07-Pytest-107-Passed.png` | Actual complete pytest output: 107 passed. |
-| `HandsOn07-Npm-Production-Build-Passed.png` | Actual successful TypeScript/Vite production build output. |
-| `HandsOn07-Alert-Seed-Idempotency.png` | Both alert-seed reruns skipped all 3 existing demo alerts; total alerts stayed at 5 and all original rows were unchanged. |
+| `01-HandsOn07-Swagger-Analytics-200-Response.png` | Swagger Execute returned HTTP 200 from `GET /analytics/devices`; the complete JSON response and headers are visible. Token-bearing curl output is deliberately outside the capture. |
+| `02-HandsOn07-Dashboard-Distribution-Repeated-Latest-Alerts.png` | Device distribution, repeated-alert device `RTR-202`, and latest alerts from the real dashboard. |
+| `03-HandsOn07-Pytest-107-Passed.png` | Actual complete pytest output: 107 passed. |
+| `04-HandsOn07-Npm-Production-Build-Passed.png` | Actual successful TypeScript/Vite production build output. |
+| `05-HandsOn07-Alert-Seed-Idempotency.png` | Both alert-seed reruns skipped all 3 existing demo alerts; total alerts stayed at 5 and all original rows were unchanged. |
 
 Command-output screenshots are browser-rendered captures of actual saved command output, explicitly labeled as such, rather than screenshots of a terminal. The dashboard and Swagger screenshots are direct captures of the working pages. Existing earlier screenshots have been retained.
 
@@ -233,3 +233,8 @@ python -m scripts.package_source --ref netpulse-handson07-verified
 ```
 
 The packager refuses to overwrite an existing ZIP. It includes committed FastAPI source, React source/manifests, tests, scripts, setup/security documentation and Hands-on 7 PNG evidence. `ARCHIVE_INFO.txt` records the exact source commit. It excludes `.env`, databases/backups, `.git`, `.venv`, bytecode, `node_modules`, build output, other iterations and the independent Django application. Install dependencies and provision local demo credentials after extraction; no passwords or live learner records are distributed in the ZIP. Existing legacy tracked environment/cache files are not included in the submission commit or ZIP.
+
+## Iteration 8 and 9 evidence
+
+- [Iteration 8](./Evidence/Iteration%20-%208/) contains the Django admin and dashboard, search and filter, Add Device form, seed command, and test-result screenshots. The separate `security/` folder contains earlier authentication workflow captures.
+- [Iteration 9](./Evidence/Iteration%20-%209/) contains the login screen, admin and read-only viewer dashboards, 401 and 403 responses, user seed idempotency and roles, passing pytest, and frontend build screenshots. The authorization and seed checks used an isolated temporary database; the pytest and build captures were reused from Iteration 7. No passwords, tokens, or hashes are shown.
