@@ -7,3 +7,6 @@ httpx2
 SQLAlchemy>=2,<3
 structlog>=24.1,<27
 Django>=6.1,<6.2
+PyJWT>=2.10,<3
+pwdlib[argon2]>=0.2,<1
+python-dotenv>=1,<2

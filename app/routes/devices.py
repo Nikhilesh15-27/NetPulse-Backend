@@ -1,6 +1,7 @@
 from typing import Annotated
 
 import structlog
+from app.auth import AdminDependency, CurrentUserDependency
 from app.device_ids import (
     DEVICE_ID_PATH_PATTERN,
     format_device_id,
@@ -40,7 +41,11 @@ logger = structlog.get_logger(__name__)
         }
     },
 )
-def create_device(payload: DeviceCreate, service: ServiceDependency) -> DeviceResponse:
+def create_device(
+    payload: DeviceCreate,
+    service: ServiceDependency,
+    _admin: AdminDependency,
+) -> DeviceResponse:
     logger.info("device_registration_requested")
     return service.create_device(payload)
 
@@ -48,9 +53,10 @@ def create_device(payload: DeviceCreate, service: ServiceDependency) -> DeviceRe
 @router.get("", response_model=list[DeviceResponse])
 def list_devices(
     service: ServiceDependency,
+    _current_user: CurrentUserDependency,
     status_filter: DeviceStatus | None = Query(default=None, alias="status"),
     device_type: DeviceType | None = None,
-    search: str | None = None,
+    search: str | None = Query(default=None, max_length=100),
     limit: int | None = Query(default=None, ge=1, le=100),
     offset: int | None = Query(default=None, ge=0),
 ) -> list[DeviceResponse]:
@@ -64,13 +70,18 @@ def list_devices(
 
 
 @router.get("/summary", response_model=DeviceSummaryResponse)
-def get_device_summary(service: ServiceDependency) -> DeviceSummaryResponse:
+def get_device_summary(
+    service: ServiceDependency,
+    _current_user: CurrentUserDependency,
+) -> DeviceSummaryResponse:
     return service.get_device_summary()
 
 
 @router.get("/{device_id}/probe", response_model=ProbeResponse)
 async def probe_device(
-    device_id: DeviceIdPath, service: ServiceDependency
+    device_id: DeviceIdPath,
+    service: ServiceDependency,
+    _current_user: CurrentUserDependency,
 ) -> dict[str, str | bool]:
     parsed_id = parse_device_id(device_id)
     service.get_device(parsed_id)
@@ -87,7 +98,11 @@ async def probe_device(
         }
     },
 )
-def get_device(device_id: DeviceIdPath, service: ServiceDependency) -> DeviceResponse:
+def get_device(
+    device_id: DeviceIdPath,
+    service: ServiceDependency,
+    _current_user: CurrentUserDependency,
+) -> DeviceResponse:
     return service.get(parse_device_id(device_id))
 
 
@@ -102,6 +117,9 @@ def get_device(device_id: DeviceIdPath, service: ServiceDependency) -> DeviceRes
     },
 )
 def update_device_status(
-    device_id: DeviceIdPath, payload: StatusUpdate, service: ServiceDependency
+    device_id: DeviceIdPath,
+    payload: StatusUpdate,
+    service: ServiceDependency,
+    _admin: AdminDependency,
 ) -> DeviceResponse:
     return service.update_status(parse_device_id(device_id), payload.status)

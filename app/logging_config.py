@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 import logging
 from threading import Lock
 
@@ -10,8 +11,11 @@ _SENSITIVE_FIELD_NAMES = {
     "password",
     "token",
     "api_key",
+    "access_token",
+    "refresh_token",
     "authorization",
     "secret",
+    "hashed_password",
 }
 
 
@@ -21,10 +25,30 @@ def _remove_raw_exception_fields(_logger, _method_name, event_dict):
     return event_dict
 
 
+def _redact_value(value):
+    if isinstance(value, Mapping):
+        return {
+            key: (
+                "***"
+                if isinstance(key, str)
+                and key.casefold() in _SENSITIVE_FIELD_NAMES
+                else _redact_value(nested_value)
+            )
+            for key, nested_value in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item) for item in value)
+    return value
+
+
 def _redact_sensitive_fields(_logger, _method_name, event_dict):
-    for key in event_dict:
+    for key, value in event_dict.items():
         if isinstance(key, str) and key.casefold() in _SENSITIVE_FIELD_NAMES:
             event_dict[key] = "***"
+        else:
+            event_dict[key] = _redact_value(value)
     return event_dict
 
 

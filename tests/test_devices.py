@@ -31,7 +31,7 @@ from starlette.responses import Response
 
 
 @pytest.fixture
-def client(database_engine: Engine) -> Iterator[TestClient]:
+def client(database_engine: Engine, admin_token: str) -> Iterator[TestClient]:
     test_session_factory = sessionmaker(bind=database_engine)
 
     def override_get_session() -> Iterator[Session]:
@@ -47,7 +47,10 @@ def client(database_engine: Engine) -> Iterator[TestClient]:
 
     app.dependency_overrides[get_session] = override_get_session
     try:
-        with TestClient(app) as test_client:
+        with TestClient(
+            app,
+            headers={"Authorization": f"Bearer {admin_token}"},
+        ) as test_client:
             yield test_client
     finally:
         app.dependency_overrides.clear()

@@ -5,14 +5,19 @@ import pytest
 from app.db.models import AlertRow
 from app.device_ids import parse_device_id
 from app.main import app
+from conftest import create_test_admin
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
-    with TestClient(app) as test_client:
+def client(database_engine: Engine) -> Iterator[TestClient]:
+    token = create_test_admin(database_engine)
+    with TestClient(
+        app,
+        headers={"Authorization": f"Bearer {token}"},
+    ) as test_client:
         yield test_client
 
 

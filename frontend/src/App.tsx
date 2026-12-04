@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Activity, ArrowUpRight, Bell, Boxes, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, ExternalLink, Layers3, LoaderCircle, Network, Plus, RefreshCw, Search, Server, Wifi, WifiOff, X } from 'lucide-react'
+import { apiErrorMessage, isAborted, type ApiClient } from './api/client'
+import { useAuth } from './auth/AuthContext'
+import { LoginPage } from './auth/LoginPage'
+import type { UserProfile } from './auth/types'
 import './App.css'
 import './DeviceFilters.css'
 import './DeviceAnalytics.css'
@@ -16,7 +20,7 @@ type DeviceType = Device['device_type']
 
 type DeviceState =
   | { kind: 'loading' }
-  | { kind: 'error' }
+  | { kind: 'error'; message: string }
   | { kind: 'success'; devices: Device[] }
 
 type DeviceTypeStatusCount = {
@@ -53,7 +57,7 @@ type DeviceAnalytics = {
 
 type AnalyticsState =
   | { kind: 'loading' }
-  | { kind: 'error' }
+  | { kind: 'error'; message: string }
   | { kind: 'success'; analytics: DeviceAnalytics }
 
 type DeviceForm = {
@@ -64,8 +68,8 @@ type DeviceForm = {
 
 type DeviceFormErrors = Partial<Record<keyof DeviceForm, string>>
 
-const DEVICES_ENDPOINT = '/api/devices'
-const DEVICE_ANALYTICS_ENDPOINT = '/api/analytics/devices'
+const DEVICES_ENDPOINT = '/devices'
+const DEVICE_ANALYTICS_ENDPOINT = '/analytics/devices'
 const DEVICE_TYPES: Device['device_type'][] = ['router', 'switch', 'server']
 const DEVICE_STATUSES: DeviceStatus[] = ['online', 'offline']
 const EMPTY_DEVICE_FORM: DeviceForm = {
@@ -74,18 +78,14 @@ const EMPTY_DEVICE_FORM: DeviceForm = {
   ip_address: '',
 }
 
-async function getDevices(params: URLSearchParams, signal: AbortSignal): Promise<Device[]> {
+async function getDevices(api: ApiClient, params: URLSearchParams, signal: AbortSignal): Promise<Device[]> {
   const query = params.toString()
   const url = query ? `${DEVICES_ENDPOINT}?${query}` : DEVICES_ENDPOINT
-  const response = await fetch(url, { signal })
-  if (!response.ok) throw new Error('Could not load devices')
-  return response.json()
+  return api.request<Device[]>(url, { signal })
 }
 
-async function getDeviceAnalytics(signal: AbortSignal): Promise<DeviceAnalytics> {
-  const response = await fetch(DEVICE_ANALYTICS_ENDPOINT, { signal })
-  if (!response.ok) throw new Error('Could not load device analytics')
-  return response.json()
+async function getDeviceAnalytics(api: ApiClient, signal: AbortSignal): Promise<DeviceAnalytics> {
+  return api.request<DeviceAnalytics>(DEVICE_ANALYTICS_ENDPOINT, { signal })
 }
 
 function isIpv4Address(value: string): boolean {
@@ -106,29 +106,18 @@ function validateDeviceForm(form: DeviceForm): DeviceFormErrors {
   return errors
 }
 
-function getRegistrationError(payload: unknown, statusCode: number): string {
-  if (statusCode === 409) return 'A device with this ID already exists. Please try again.'
-
-  if (typeof payload === 'object' && payload !== null && 'detail' in payload) {
-    const detail = payload.detail
-    if (typeof detail === 'string') return detail
-    if (Array.isArray(detail)) {
-      const messages = detail.flatMap((entry: unknown) => {
-        if (typeof entry === 'object' && entry !== null && 'msg' in entry && typeof entry.msg === 'string') {
-          return [entry.msg]
-        }
-        return []
-      })
-      if (messages.length > 0) return messages.join(' ')
-    }
-  }
-
-  return statusCode === 422
-    ? 'Please check the device details and try again.'
-    : 'Could not register the device. Please try again.'
+function App() {
+  const { session, logout } = useAuth()
+  useEffect(() => {
+    document.title = session ? 'NetPulse | Devices' : 'NetPulse | Sign in'
+  }, [session])
+  return session
+    ? <Dashboard api={session.api} profile={session.profile} logout={logout} />
+    : <LoginPage />
 }
 
-function App() {
+function Dashboard({ api, profile, logout }: { api: ApiClient; profile: UserProfile; logout: () => void }) {
+  const isAdmin = profile.role === 'admin'
   const [state, setState] = useState<DeviceState>({ kind: 'loading' })
   const [summaryState, setSummaryState] = useState<DeviceState>({ kind: 'loading' })
   const [analyticsState, setAnalyticsState] = useState<AnalyticsState>({ kind: 'loading' })
@@ -142,6 +131,8 @@ function App() {
   const [formErrors, setFormErrors] = useState<DeviceFormErrors>({})
   const [submissionError, setSubmissionError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [updatingDevice, setUpdatingDevice] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -154,32 +145,32 @@ function App() {
         if (search.trim()) params.set('search', search.trim())
         if (statusFilter) params.set('status', statusFilter)
         if (deviceTypeFilter) params.set('device_type', deviceTypeFilter)
-        const devices = await getDevices(params, controller.signal)
+        const devices = await getDevices(api, params, controller.signal)
         if (!controller.signal.aborted) setState({ kind: 'success', devices })
-      } catch {
-        if (!controller.signal.aborted) setState({ kind: 'error' })
+      } catch (error) {
+        if (!controller.signal.aborted && !isAborted(error)) setState({ kind: 'error', message: apiErrorMessage(error) })
       }
     }
 
     void loadFilteredDevices()
     return () => controller.abort()
-  }, [deviceTypeFilter, requestNumber, search, statusFilter])
+  }, [api, deviceTypeFilter, requestNumber, search, statusFilter])
 
   useEffect(() => {
     const controller = new AbortController()
 
     async function loadSummaryDevices() {
       try {
-        const devices = await getDevices(new URLSearchParams(), controller.signal)
+        const devices = await getDevices(api, new URLSearchParams(), controller.signal)
         if (!controller.signal.aborted) setSummaryState({ kind: 'success', devices })
-      } catch {
-        if (!controller.signal.aborted) setSummaryState({ kind: 'error' })
+      } catch (error) {
+        if (!controller.signal.aborted && !isAborted(error)) setSummaryState({ kind: 'error', message: apiErrorMessage(error) })
       }
     }
 
     void loadSummaryDevices()
     return () => controller.abort()
-  }, [requestNumber])
+  }, [api, requestNumber])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -187,16 +178,16 @@ function App() {
     async function loadAnalytics() {
       setAnalyticsState({ kind: 'loading' })
       try {
-        const analytics = await getDeviceAnalytics(controller.signal)
+        const analytics = await getDeviceAnalytics(api, controller.signal)
         if (!controller.signal.aborted) setAnalyticsState({ kind: 'success', analytics })
-      } catch {
-        if (!controller.signal.aborted) setAnalyticsState({ kind: 'error' })
+      } catch (error) {
+        if (!controller.signal.aborted && !isAborted(error)) setAnalyticsState({ kind: 'error', message: apiErrorMessage(error) })
       }
     }
 
     void loadAnalytics()
     return () => controller.abort()
-  }, [requestNumber])
+  }, [api, requestNumber])
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -217,6 +208,7 @@ function App() {
   }
 
   function openRegistrationForm() {
+    if (!isAdmin) return
     setForm(EMPTY_DEVICE_FORM)
     setFormErrors({})
     setSubmissionError(null)
@@ -231,6 +223,7 @@ function App() {
 
   async function submitRegistration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!isAdmin || isSubmitting) return
     setSubmissionError(null)
 
     const validationErrors = validateDeviceForm(form)
@@ -239,9 +232,8 @@ function App() {
 
     setIsSubmitting(true)
     try {
-      const response = await fetch(DEVICES_ENDPOINT, {
+      const createdDevice = await api.request<Device>(DEVICES_ENDPOINT, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: form.name.trim(),
           device_type: form.device_type,
@@ -249,22 +241,34 @@ function App() {
         }),
       })
 
-      if (!response.ok) {
-        const errorPayload: unknown = await response.json().catch(() => null)
-        setSubmissionError(getRegistrationError(errorPayload, response.status))
-        return
-      }
-
-      const createdDevice: Device = await response.json()
       setSuccessMessage(`${createdDevice.name} was added to the inventory.`)
       setForm(EMPTY_DEVICE_FORM)
       setFormErrors({})
       setIsRegistrationOpen(false)
       refreshDevices()
-    } catch {
-      setSubmissionError('Unable to reach NetPulse. Check the API connection and try again.')
+    } catch (error) {
+      if (!api.signal.aborted && !isAborted(error)) setSubmissionError(apiErrorMessage(error))
     } finally {
-      setIsSubmitting(false)
+      if (!api.signal.aborted) setIsSubmitting(false)
+    }
+  }
+
+  async function changeStatus(device: Device) {
+    if (!isAdmin || updatingDevice) return
+    setUpdatingDevice(device.device_id)
+    setActionError(null)
+    setSuccessMessage(null)
+    try {
+      await api.request<Device>(`/devices/${encodeURIComponent(device.device_id)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: device.status === 'online' ? 'offline' : 'online' }),
+      })
+      setSuccessMessage(`${device.name} status was updated.`)
+      refreshDevices()
+    } catch (error) {
+      if (!api.signal.aborted && !isAborted(error)) setActionError(apiErrorMessage(error))
+    } finally {
+      if (!api.signal.aborted) setUpdatingDevice(null)
     }
   }
 
@@ -296,12 +300,14 @@ function App() {
         <div className="workspace-switch"><span className="workspace-icon">N</span><span className="workspace-name"><strong>My workspace</strong><small>Network monitoring</small></span><ChevronDown size={15} /></div>
         <div className="nav-label">MANAGE</div>
         <nav className="nav" aria-label="Main navigation"><a className="nav-active" href="#devices"><Boxes size={18} /> Devices <span>{summaryCount}</span></a></nav>
-        <div className="sidebar-bottom"><a className="help-link" href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} /> API documentation <ExternalLink size={14} /></a><div className="sidebar-profile"><span className="profile-avatar">N</span><span><strong>NetPulse</strong><small>Your workspace</small></span></div></div>
+        <div className="sidebar-bottom"><a className="help-link" href="http://127.0.0.1:8001/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} /> API documentation <ExternalLink size={14} /></a><div className="sidebar-profile"><span className="profile-avatar">N</span><span><strong>NetPulse</strong><small>Your workspace</small></span></div></div>
       </aside>
       <main className="main" id="devices">
-        <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <strong>Devices</strong></div><div className="topbar-right"><span className="live-dot" /> Network workspace <span className="top-avatar">N</span></div></header>
+        <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <strong>Devices</strong></div><div className="session-controls" aria-label="Signed-in account"><strong>{profile.username}</strong><span className="session-role">{profile.role}</span><button className="secondary-button" type="button" onClick={logout}>Log out</button></div></header>
         <div className="content">
-          <div className="page-heading"><div><div className="eyebrow"><span /> NETWORK MONITORING</div><h1>Devices</h1><p>Your network, all in one place.</p></div><button className="primary-button add-device-button" onClick={openRegistrationForm}><Plus size={16} /> Add Device</button></div>
+          <div className="page-heading"><div><div className="eyebrow"><span /> NETWORK MONITORING</div><h1>Devices</h1><p>Your network, all in one place.</p></div>{isAdmin && <button className="primary-button add-device-button" onClick={openRegistrationForm}><Plus size={16} /> Add Device</button>}</div>
+          {actionError && <div className="form-feedback dashboard-error" role="alert">{actionError}</div>}
+          {summaryState.kind === 'error' && <div className="form-feedback dashboard-error" role="alert">{summaryState.message}</div>}
           {successMessage && <div className="form-feedback" role="status"><CheckCircle2 size={18} /><span>{successMessage}</span><button className="icon-button" type="button" aria-label="Dismiss success message" onClick={() => setSuccessMessage(null)}><X size={16} /></button></div>}
           <section className="overview device-overview" aria-label="Device overview">
             <div className="overview-intro"><span className="section-kicker">AT A GLANCE</span><h2>Your network,<br />in numbers<span>.</span></h2><p>An overview of your devices.</p><div className="intro-decoration"><span /><span /><span /><span /></div></div>
@@ -312,7 +318,7 @@ function App() {
           <section className="analytics-section" aria-labelledby="analytics-heading" aria-busy={analyticsState.kind === 'loading'}>
             <div className="analytics-section-heading"><div><div className="section-kicker">NETWORK HEALTH</div><h2 id="analytics-heading">Analytics</h2></div></div>
             {analyticsState.kind === 'loading' && <div className="analytics-state" role="status"><LoaderCircle className="spin" size={21} /><span>Loading device analytics...</span></div>}
-            {analyticsState.kind === 'error' && <div className="analytics-state analytics-error" role="alert"><CircleHelp size={20} /><span>Couldn't load analytics. Check the API connection and try again.</span><button className="secondary-button" type="button" onClick={refreshDevices}>Retry</button></div>}
+            {analyticsState.kind === 'error' && <div className="analytics-state analytics-error" role="alert"><CircleHelp size={20} /><span>{analyticsState.message}</span><button className="secondary-button" type="button" onClick={refreshDevices}>Retry</button></div>}
             {analytics && <div className="analytics-grid">
               <section className="analytics-panel" aria-labelledby="device-analytics-heading">
                 <div className="analytics-panel-heading"><span className="analytics-icon device-analytics-icon"><Activity size={18} /></span><div><h3 id="device-analytics-heading">Device Analytics</h3><p>Online and offline devices by type</p></div></div>
@@ -353,18 +359,18 @@ function App() {
           <section className="inventory-section" aria-labelledby="inventory-heading">
             <div className="section-heading"><div><div className="section-kicker">THE FULL PICTURE</div><h2 id="inventory-heading">Device inventory <span>{inventoryCount}</span></h2><p>A closer look at your network devices.</p></div><button className="icon-button refresh-button" onClick={refreshDevices} aria-label="Refresh devices" title="Refresh devices" disabled={state.kind === 'loading'}><RefreshCw size={17} className={state.kind === 'loading' ? 'spin' : ''} /></button></div>
             <div className="device-filters" aria-label="Search and filter devices">
-              <label className="search-wrap" htmlFor="device-search"><Search size={16} aria-hidden="true" /><input id="device-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or IP address" aria-label="Search devices by name or IP address" /></label>
+              <label className="search-wrap" htmlFor="device-search"><Search size={16} aria-hidden="true" /><input id="device-search" type="search" maxLength={100} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or IP address" aria-label="Search devices by name or IP address" /></label>
               <label className="filter-select"><span>Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as DeviceStatus | '')} aria-label="Filter by status"><option value="">All</option>{DEVICE_STATUSES.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label>
               <label className="filter-select"><span>Device type</span><select value={deviceTypeFilter} onChange={(event) => setDeviceTypeFilter(event.target.value as DeviceType | '')} aria-label="Filter by device type"><option value="">All</option>{DEVICE_TYPES.map((deviceType) => <option key={deviceType} value={deviceType}>{deviceType[0].toUpperCase() + deviceType.slice(1)}</option>)}</select></label>
               <button className="clear-filters-button" type="button" onClick={clearFilters} disabled={!hasActiveFilters}><X size={15} /> Clear Filters</button>
             </div>
-            {state.kind === 'loading' ? <div className="empty-state" role="status"><LoaderCircle className="spin" size={26} /><p>Loading devices...</p></div> : state.kind === 'error' ? <div className="empty-state error-state" role="alert"><CircleHelp size={26} /><h3>Couldn't load your devices</h3><p>Unable to connect to the device API. Check that the server is running and try again.</p><button className="secondary-button" onClick={refreshDevices}>Try again</button></div> : devices.length === 0 ? <div className="empty-state" role="status"><ClipboardList size={27} /><h3>No devices found</h3><p>There are no devices in your inventory.</p></div> : <div className="table-scroll"><table><thead><tr><th scope="col">ID</th><th scope="col">NAME</th><th scope="col">TYPE</th><th scope="col">IP ADDRESS</th><th scope="col">STATUS</th></tr></thead><tbody>{devices.map((device, index) => <tr key={device.device_id}><td className="muted-cell">{device.device_id}</td><td><div className="product-cell"><span className={`product-icon color-${index % 4}`}><Server size={20} /></span><span className="product-copy"><strong>{device.name}</strong></span></div></td><td className="device-type">{device.device_type}</td><td className="muted-cell">{device.ip_address}</td><td><span className={`status ${device.status === 'online' ? 'status-in' : 'status-out'}`}><span />{device.status === 'online' ? 'Online' : 'Offline'}</span></td></tr>)}</tbody></table></div>}
+            {state.kind === 'loading' ? <div className="empty-state" role="status"><LoaderCircle className="spin" size={26} /><p>Loading devices...</p></div> : state.kind === 'error' ? <div className="empty-state error-state" role="alert"><CircleHelp size={26} /><h3>Couldn't load your devices</h3><p>{state.message}</p><button className="secondary-button" onClick={refreshDevices}>Try again</button></div> : devices.length === 0 ? <div className="empty-state" role="status"><ClipboardList size={27} /><h3>No devices found</h3><p>There are no devices in your inventory.</p></div> : <div className="table-scroll"><table><thead><tr><th scope="col">ID</th><th scope="col">NAME</th><th scope="col">TYPE</th><th scope="col">IP ADDRESS</th><th scope="col">STATUS</th>{isAdmin && <th scope="col">ACTIONS</th>}</tr></thead><tbody>{devices.map((device, index) => <tr key={device.device_id}><td className="muted-cell">{device.device_id}</td><td><div className="product-cell"><span className={`product-icon color-${index % 4}`}><Server size={20} /></span><span className="product-copy"><strong>{device.name}</strong></span></div></td><td className="device-type">{device.device_type}</td><td className="muted-cell">{device.ip_address}</td><td><span className={`status ${device.status === 'online' ? 'status-in' : 'status-out'}`}><span />{device.status === 'online' ? 'Online' : 'Offline'}</span></td>{isAdmin && <td><button className="secondary-button status-action" type="button" disabled={updatingDevice !== null} onClick={() => void changeStatus(device)} aria-label={`Set ${device.name} ${device.status === 'online' ? 'offline' : 'online'}`}>{updatingDevice === device.device_id ? 'Updating...' : `Set ${device.status === 'online' ? 'offline' : 'online'}`}</button></td>}</tr>)}</tbody></table></div>}
             {state.kind === 'success' && devices.length === 0 && hasActiveFilters && <div className="empty-filter-actions"><p>No devices match your search and filters.</p><button className="secondary-button" type="button" onClick={clearFilters}>Clear Filters</button></div>}
             {state.kind === 'success' && <div className="table-footer"><span>Showing <strong>{formatCount(devices.length)}</strong> devices</span><span>NetPulse <span className="footer-star">✳</span></span></div>}
           </section>
           <footer className="page-footer"><span>NETPULSE / DEVICES</span><span>Network overview.</span></footer>
         </div>
-        {isRegistrationOpen && <dialog ref={dialogRef} className="registration-dialog" aria-labelledby="registration-title" onClose={() => setIsRegistrationOpen(false)}>
+        {isAdmin && isRegistrationOpen && <dialog ref={dialogRef} className="registration-dialog" aria-labelledby="registration-title" onClose={() => setIsRegistrationOpen(false)}>
           <section className="modal">
             <div className="modal-heading">
               <div className="modal-title-group"><span className="modal-icon"><Server size={20} /></span><div><div className="section-kicker">DEVICE REGISTRATION</div><h2 id="registration-title">Add <span>device</span></h2></div></div>

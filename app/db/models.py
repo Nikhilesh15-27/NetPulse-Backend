@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from app.db.database import Base
-from sqlalchemy import Index, String, Uuid
+from sqlalchemy import Boolean, CheckConstraint, Index, String, Uuid
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -40,6 +40,29 @@ class AlertRow(Base):
     device_id: Mapped[UUID] = mapped_column(Uuid)
     message: Mapped[str] = mapped_column(String)
     timestamp: Mapped[datetime] = mapped_column(SQLiteDateTime())
+
+
+class UserRow(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('admin', 'viewer')", name="ck_users_role"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="viewer")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        SQLiteDateTime(),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
 
 
 ALERT_DEVICE_LATEST_INDEX = Index(

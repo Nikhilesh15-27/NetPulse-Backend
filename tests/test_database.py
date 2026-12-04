@@ -12,6 +12,8 @@ from app.db.models import AlertRow, DeviceRow
 from app.device_ids import parse_device_id
 from app.main import app
 from app.models import AlertResponse, DeviceResponse
+from app.security import create_access_token
+from conftest import create_test_admin
 from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
 from app.services.device_service import DeviceService
 from fastapi import FastAPI, HTTPException
@@ -37,8 +39,16 @@ def test_app_uses_isolated_database(database_engine: Engine, tmp_path: Path) -> 
     assert Path(database_engine.url.database).parent == tmp_path
     assert application_module.engine is database_engine
     assert database.SessionLocal.kw["bind"] is database_engine
-    assert set(inspect(database_engine).get_table_names()) == {"devices", "alerts"}
-    with TestClient(app) as client:
+    assert set(inspect(database_engine).get_table_names()) == {
+        "devices",
+        "alerts",
+        "users",
+    }
+    token = create_test_admin(database_engine)
+    with TestClient(
+        app,
+        headers={"Authorization": f"Bearer {token}"},
+    ) as client:
         assert client.get("/devices").json() == []
 
 
@@ -75,7 +85,7 @@ def test_startup_creates_tables(monkeypatch, tmp_path) -> None:
 
     with TestClient(app):
         inspector = inspect(engine)
-        assert set(inspector.get_table_names()) == {"devices", "alerts"}
+        assert set(inspector.get_table_names()) == {"devices", "alerts", "users"}
         assert {column["name"] for column in inspector.get_columns("devices")} == {
             "device_id",
             "name",
@@ -92,6 +102,14 @@ def test_startup_creates_tables(monkeypatch, tmp_path) -> None:
         assert {index["name"] for index in inspector.get_indexes("alerts")} == {
             "ix_alerts_device_latest"
         }
+        assert {column["name"] for column in inspector.get_columns("users")} >= {
+            "id",
+            "username",
+            "hashed_password",
+            "role",
+            "is_active",
+            "created_at",
+        }
 
     engine.dispose()
 
@@ -103,13 +121,16 @@ def test_api_uses_transactional_sqlite_repository(monkeypatch, tmp_path) -> None
     )
     monkeypatch.setattr("app.main.engine", engine)
     monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
+    Base.metadata.create_all(bind=engine)
+    token = create_test_admin(engine)
+    headers = {"Authorization": f"Bearer {token}"}
     payload = {
         "name": "router",
         "device_type": "router",
         "ip_address": "192.0.2.1",
     }
 
-    with TestClient(app) as client:
+    with TestClient(app, headers=headers) as client:
         created = client.post("/devices", json=payload)
         assert created.status_code == 201
         device_id = created.json()["device_id"]
@@ -156,7 +177,7 @@ def test_api_uses_transactional_sqlite_repository(monkeypatch, tmp_path) -> None
         assert alerts[0]["device_id"] == device_id
         assert alerts[0]["message"] == f"Device {device_id} went offline."
 
-    with TestClient(app) as client:
+    with TestClient(app, headers=headers) as client:
         assert client.get(f"/devices/{device_id}").json()["status"] == "offline"
         assert len(client.get("/alerts").json()) == 1
         second = client.post("/devices", json={**payload, "status": "offline"})
@@ -174,8 +195,14 @@ def test_api_rolls_back_status_when_alert_saving_fails(monkeypatch, tmp_path) ->
     monkeypatch.setattr("app.main.engine", engine)
     session_factory = sessionmaker(bind=engine)
     monkeypatch.setattr(database, "SessionLocal", session_factory)
+    Base.metadata.create_all(bind=engine)
+    token = create_test_admin(engine)
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(
+        app,
+        headers={"Authorization": f"Bearer {token}"},
+        raise_server_exceptions=False,
+    ) as client:
         created = client.post(
             "/devices",
             json={
@@ -225,7 +252,11 @@ def test_api_does_not_fall_back_when_database_is_unavailable(
         raise RuntimeError("database unavailable")
 
     monkeypatch.setattr(database, "SessionLocal", unavailable_session)
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(
+        app,
+        headers={"Authorization": f"Bearer {create_access_token(1)}"},
+        raise_server_exceptions=False,
+    ) as client:
         assert client.get("/devices").status_code == 500
     engine.dispose()
 

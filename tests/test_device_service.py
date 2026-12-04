@@ -241,6 +241,7 @@ def test_sensitive_log_fields_are_redacted_without_masking_safe_fields() -> None
             API_KEY="FAKE-API-KEY",
             Authorization="FAKE-AUTHORIZATION",
             SECRET="FAKE-SECRET",
+            access_token="FAKE-ACCESS-TOKEN",
             nested={"token": "FAKE-NESTED-TOKEN"},
         )
     finally:
@@ -253,13 +254,16 @@ def test_sensitive_log_fields_are_redacted_without_masking_safe_fields() -> None
     assert event["API_KEY"] == "***"
     assert event["Authorization"] == "***"
     assert event["SECRET"] == "***"
+    assert event["access_token"] == "***"
     assert event["device_id"] == "RTRTEST"
-    assert event["nested"] == {"token": "FAKE-NESTED-TOKEN"}
+    assert event["nested"] == {"token": "***"}
     for fake_value in (
         "DEMO-DO-NOT-USE",
         "FAKE-PASSWORD",
         "FAKE-API-KEY",
         "FAKE-AUTHORIZATION",
         "FAKE-SECRET",
+        "FAKE-ACCESS-TOKEN",
+        "FAKE-NESTED-TOKEN",
     ):
         assert fake_value not in output

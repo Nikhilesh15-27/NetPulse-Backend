@@ -5,9 +5,29 @@ import app.main
 import pytest
 from app.db import database
 from app.db.database import Base
+from app.db.models import UserRow
+from app.security import create_access_token
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
+
+
+def create_test_admin(engine: Engine) -> str:
+    with Session(engine) as session:
+        user = UserRow(
+            username="existing-test-admin",
+            hashed_password="unused-test-hash",
+            role="admin",
+            is_active=True,
+        )
+        session.add(user)
+        session.commit()
+        return create_access_token(user.id)
+
+
+@pytest.fixture
+def admin_token(database_engine: Engine) -> str:
+    return create_test_admin(database_engine)
 
 
 @pytest.fixture(autouse=True)
