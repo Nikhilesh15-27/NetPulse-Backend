@@ -7,6 +7,7 @@ from app.device_ids import parse_device_id
 from app.main import app
 from conftest import create_test_admin
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -138,3 +139,19 @@ def test_device_analytics_returns_zero_counts_for_empty_database(
         "repeated_alert_devices": [],
         "latest_alerts": [],
     }
+
+
+def test_sqlite_latest_alert_query_uses_covering_index(
+    database_engine: Engine,
+) -> None:
+    statement = text(
+        "EXPLAIN QUERY PLAN "
+        "SELECT id FROM alerts "
+        "WHERE device_id = :device_id "
+        "ORDER BY timestamp DESC, id DESC LIMIT 1"
+    )
+    with database_engine.connect() as connection:
+        plan_rows = connection.execute(statement, {"device_id": "sample"}).all()
+
+    plan_details = " ".join(row[-1] for row in plan_rows)
+    assert "COVERING INDEX ix_alerts_device_latest" in plan_details

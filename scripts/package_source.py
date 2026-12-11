@@ -27,7 +27,7 @@ def included(name: str) -> bool:
         name in ROOT_FILES
         or path.parts[0] in SOURCE_DIRECTORIES
         or (
-            name.startswith("Evidence/Iteration/Iteration - 7/")
+            name.startswith("Evidence/Iteration - 7/")
             and path.suffix.lower() == ".png"
         )
     )

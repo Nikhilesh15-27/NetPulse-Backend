@@ -40,7 +40,7 @@ Startup continues to use `Base.metadata.create_all()` followed by the existing l
 
 - Backend baseline before authentication changes: **70 passed**.
 - Authentication-specific cases are included in the full suite and use isolated temporary SQLite fixtures.
-- Full backend test suite: **107 passed** (`python -m pytest -q`).
+- Full backend test suite: **108 passed** (`python -m pytest -q`).
 - Frontend API-client tests: **8 passed** (`cd frontend && npm test`, Node 24). Includes backend-only token attachment, no cookies/redirects, safe network/status errors, `401` callback versus `403`/`422`, and aborted/late-response handling.
 - Frontend TypeScript check and production build: **passed** (`cd frontend && npm run build`).
 - Configured frontend ESLint check: **passed** (`cd frontend && npm run lint`); the existing ESLint configuration covers JS/JSX, while TypeScript is checked by the build.
@@ -62,5 +62,5 @@ Startup continues to use `Base.metadata.create_all()` followed by the existing l
 - A fresh private SQLite backup was created using SQLite's backup API and passed integrity checking. It includes user hashes and is kept under ignored `backups/`, not in the source ZIP.
 - Both actual demo-alert seed reruns returned `inserted=0, skipped=3`; all device/alert/user row snapshots remained identical. Cleanup was documented but not executed against learner data.
 - Swagger was authenticated inside a local browser process. The screenshot captures the real HTTP 200 analytics response only, excluding the token-bearing generated curl command. Dashboard captures show distribution, the repeated-alert device and latest alerts without credentials.
-- New Hands-on 7 screenshots include actual complete pytest (107 passed), production build and seed verification output. Command-output captures are explicitly identified as browser-rendered actual output, not simulated terminal sessions.
+- New Hands-on 7 screenshots include the latest complete pytest result (108 passed), production build, seed verification, and the isolated SQLite query plan. Command-output captures are explicitly identified as browser-rendered recorded output, not terminal screenshots.
 - The source packager reads a specific committed revision and excludes local credentials, all database files (including the old tracked evidence backup), environments, caches, installed dependencies and build output. The archive records its source commit. The historical repository contains tracked environment/cache files; this submission does not remove that history, include those files in the ZIP or claim the entire Git history has been audited.

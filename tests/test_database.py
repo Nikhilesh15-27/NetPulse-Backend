@@ -458,6 +458,10 @@ def test_function_scoped_session_commits_and_rolls_back(monkeypatch, tmp_path) -
 
     @test_app.post("/rollback")
     def fail_request(session: SessionDependency) -> None:
+        device = session.scalar(
+            select(DeviceRow).where(DeviceRow.device_id == device_id)
+        )
+        device.status = "offline"
         session.add(
             AlertRow(
                 device_id=device_id,
@@ -474,7 +478,9 @@ def test_function_scoped_session_commits_and_rolls_back(monkeypatch, tmp_path) -
         assert client.post("/rollback").status_code == 400
 
     with session_factory() as session:
-        assert len(session.scalars(select(DeviceRow)).all()) == 1
+        devices = session.scalars(select(DeviceRow)).all()
+        assert len(devices) == 1
+        assert devices[0].status == "online"
         assert session.scalars(select(AlertRow)).all() == []
 
     engine.dispose()

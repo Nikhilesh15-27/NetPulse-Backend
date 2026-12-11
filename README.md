@@ -32,6 +32,10 @@ tests/                    Isolated backend pytest suite
 netpulse.db               FastAPI SQLite database (created at runtime)
 ```
 
+## Architecture responsibilities
+
+NetPulse is deployed as one modular monolith. Device routers translate HTTP requests and responses; `DeviceService` owns business rules such as unique registration and the online-to-offline alert transition; repositories isolate storage behind `DeviceRepository`; and `app/events.py` records the alert through that repository. FastAPI wiring supplies one request-scoped SQLAlchemy repository, while `InMemoryDeviceRepository` remains available for isolated service tests. The Django application is an independent capstone workspace within this repository, not a second backend for the React dashboard.
+
 ## Setup
 
 Use the existing root virtual environment and single root `requirements.txt`; do not create a second environment or requirements file.
@@ -136,6 +140,10 @@ Both local demo accounts have been verified through actual API login/profile req
 
 The FastAPI application uses `sqlite:///./netpulse.db`. At startup, `Base.metadata.create_all()` adds missing mapped tables and the existing legacy device-ID migration runs. It does not replace existing `devices` or `alerts` tables. `UserRow` adds unique indexed usernames, Argon2 hash storage, a database-constrained `admin`/`viewer` role, an active flag, and UTC creation time. Only the two requested demo users were added. Before/after fingerprints of every original device and alert row match: **19 devices**, **5 alerts**, **2 users**.
 
+The latest-alert lookup is backed by `ix_alerts_device_latest` on `(device_id, timestamp DESC, id DESC)`. The isolated analytics test runs SQLite `EXPLAIN QUERY PLAN` for that lookup and verifies SQLite uses the index as a covering index (`SEARCH alerts USING COVERING INDEX ix_alerts_device_latest (device_id=?)`), so no additional index is justified. Run that check with `python -m pytest tests/test_analytics.py::test_sqlite_latest_alert_query_uses_covering_index -q`.
+
+To demonstrate database CRUD without touching `netpulse.db`, run `python -m examples.sqlite_crud_demo` from the project root. The script creates a temporary SQLite database, creates and reads a sample device, updates its status, then calls `Session.delete()` and confirms zero devices remain. The temporary database is removed when the script exits.
+
 ## Tests and frontend build
 
 Run backend tests from the repository root:
@@ -152,7 +160,7 @@ npm run build
 npm run lint
 ```
 
-The backend suite uses isolated temporary SQLite databases, including admin registration and status-update tests. The current backend suite is **107 passed**. Added tests cover seed roles/Argon2, first/second run counts, existing-account preservation, missing/short/placeholder settings, safe CLI output, rollback, bound SQL parameters, and login log/validation redaction. Existing tests cover expired/tampered tokens, inactive/deleted users, viewer restrictions, headers and both CORS origins.
+The backend suite uses isolated temporary SQLite databases, including admin registration and status-update tests. The current backend suite is **108 passed**. Added tests cover seed roles/Argon2, first/second run counts, existing-account preservation, missing/short/placeholder settings, safe CLI output, atomic status-and-alert rollback, bound SQL parameters, and login log/validation redaction. Existing tests cover expired/tampered tokens, inactive/deleted users, viewer restrictions, headers and both CORS origins.
 
 Frontend API-client tests are **8 passed**, covering token scoping, safe errors, `401` versus `403`/`422`, and session/caller cancellation including late responses. The TypeScript check, production build and configured ESLint check pass. Browser automation used Playwright with the installed Chrome in the existing virtual environment; it is verification tooling, not an application runtime dependency.
 
@@ -174,11 +182,12 @@ The current secured FastAPI/React implementation is used for these captures (not
 | --- | --- |
 | `01-HandsOn07-Swagger-Analytics-200-Response.png` | Swagger Execute returned HTTP 200 from `GET /analytics/devices`; the complete JSON response and headers are visible. Token-bearing curl output is deliberately outside the capture. |
 | `02-HandsOn07-Dashboard-Distribution-Repeated-Latest-Alerts.png` | Device distribution, repeated-alert device `RTR-202`, and latest alerts from the real dashboard. |
-| `03-HandsOn07-Pytest-107-Passed.png` | Actual complete pytest output: 107 passed. |
+| `03-HandsOn07-Pytest-108-Passed.png` | Recorded complete pytest output: 108 passed. |
 | `04-HandsOn07-Npm-Production-Build-Passed.png` | Actual successful TypeScript/Vite production build output. |
 | `05-HandsOn07-Alert-Seed-Idempotency.png` | Both alert-seed reruns skipped all 3 existing demo alerts; total alerts stayed at 5 and all original rows were unchanged. |
+| `08-sqlite-query-plan-covering-index.png` | Recorded in-memory SQLite query plan confirms the existing latest-alert index is used. |
 
-Command-output screenshots are browser-rendered captures of actual saved command output, explicitly labeled as such, rather than screenshots of a terminal. The dashboard and Swagger screenshots are direct captures of the working pages. Existing earlier screenshots have been retained.
+Command-output screenshots are browser-rendered records of observed command output and are labeled as such, rather than screenshots of a terminal. The dashboard and Swagger screenshots are captures of the working pages. Exact duplicate Iteration 3 screenshots and the invalid chat-panel capture were removed; unique milestone evidence remains.
 
 ### Backup and restore
 
@@ -219,14 +228,14 @@ It does not delete devices, users, or other alert messages. On the currently ver
 
 ### Commit, tag and source ZIP
 
-The submission tag is `netpulse-handson07-verified`. Inspect it locally with:
+The submission tag is `netpulse-handson07-verified`. Create it from the reviewed Hands-on 7 release commit, then inspect it with:
 
 ```powershell
 git log -1 --oneline netpulse-handson07-verified
 git show --no-patch netpulse-handson07-verified
 ```
 
-The root `NetPulse_HandsOn07_Source.zip` is generated from that committed revision, not arbitrary working-tree files:
+Generate the root `NetPulse_HandsOn07_Source.zip` from that committed revision, not arbitrary working-tree files. The packager verifies the archive and refuses to overwrite an existing ZIP:
 
 ```powershell
 python -m scripts.package_source --ref netpulse-handson07-verified
