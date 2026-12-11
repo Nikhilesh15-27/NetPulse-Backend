@@ -241,7 +241,7 @@ Generate the root `NetPulse_HandsOn07_Source.zip` from that committed revision, 
 python -m scripts.package_source --ref netpulse-handson07-verified
 ```
 
-The packager refuses to overwrite an existing ZIP. It includes committed FastAPI source, React source/manifests, tests, scripts, setup/security documentation and Hands-on 7 PNG evidence. `ARCHIVE_INFO.txt` records the exact source commit. It excludes `.env`, databases/backups, `.git`, `.venv`, bytecode, `node_modules`, build output, other iterations and the independent Django application. Install dependencies and provision local demo credentials after extraction; no passwords or live learner records are distributed in the ZIP. Existing legacy tracked environment/cache files are not included in the submission commit or ZIP.
+The packager refuses to overwrite an existing ZIP. It includes committed FastAPI source, examples, React source/manifests, tests, scripts, setup/security documentation and Hands-on 7 PNG evidence. `ARCHIVE_INFO.txt` records the exact source commit. It excludes `.env`, databases/backups, `.git`, `.venv`, bytecode, `node_modules`, build output, other iterations and the independent Django application. Install dependencies and provision local demo credentials after extraction; no passwords or live learner records are distributed in the ZIP. Existing legacy tracked environment/cache files are not included in the submission commit or ZIP.
 
 ## Iteration 8 and 9 evidence
 

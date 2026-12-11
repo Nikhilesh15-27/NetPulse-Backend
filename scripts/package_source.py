@@ -4,7 +4,7 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_DIRECTORIES = {"app", "frontend", "scripts", "tests"}
+SOURCE_DIRECTORIES = {"app", "examples", "frontend", "scripts", "tests"}
 ROOT_FILES = {
     ".gitignore", ".env.example", "README.md",
     "SECURITY_ASSESSMENT.md", "requirements.txt",
